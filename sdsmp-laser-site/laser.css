@@ -1158,3 +1158,41 @@ html.lr-red .lr .tvl-sec input{background:rgba(0,0,0,.35);border-color:rgba(255,
 .lr.lr-tv .tv-foot .cam-ctl button{padding:0 .8em}
 .lr.lr-tv .tv-foot .cam-ctl button[aria-pressed="true"]{background:#D92B3A;border-color:#fff;color:#fff}
 .lr.lr-tv .tv-foot .cam-ctl button.sug{box-shadow:inset 0 -3px 0 #FFE14D}
+/* 코스 편집기: 사격장 손잡이 (옮기기 · 돌리기 · 크기 · 들어가는 곳) */
+.lr .rh-body{fill:rgba(255,225,77,.06);stroke:#FFE14D;stroke-width:2;stroke-dasharray:7 5;cursor:move}
+.lr .rh.on .rh-body{fill:rgba(255,225,77,.14)}
+.lr .rh-stem{stroke:#FFE14D;stroke-width:2}
+.lr .rh-rot{fill:#fff;stroke:#FFE14D;stroke-width:3;cursor:grab}
+.lr .rh-size{fill:#FFE14D;stroke:#14110A;stroke-width:1.5;cursor:nwse-resize}
+.lr .rh-anchor rect{fill:#FFE14D;stroke:#14110A;stroke-width:1.5;cursor:pointer}
+.lr .rh-rot:hover,.lr .rh-size:hover,.lr .rh-anchor:hover rect{filter:drop-shadow(0 0 6px rgba(255,225,77,.9))}
+.lr .range-link{fill:none;stroke:rgba(255,225,77,.75);stroke-dasharray:6 5;stroke-linecap:round}
+.lr .course-tip{margin:6px 10px 8px;font-size:12.5px;color:#E9B6BC;line-height:1.5}
+.lr .course-tip b{color:#FFE14D;font-weight:700}
+.lr .ltv-course .range-link{stroke:rgba(255,255,255,.4)}
+/* CAM 켜기 (휴대폰) */
+.lr .camp{display:flex;flex-direction:column;gap:12px;max-width:760px}
+.lr .camp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.lr .camp-btn{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;gap:4px;padding:16px 14px;border-radius:16px;background:linear-gradient(160deg,rgba(217,43,58,.28),rgba(0,0,0,.3));border:2px solid rgba(255,90,105,.35);-webkit-tap-highlight-color:transparent}
+.lr .camp-btn b{font-family:var(--f-display);font-size:30px;line-height:1;color:#fff}
+.lr .camp-btn span{font-size:12.5px;color:#E9B6BC}
+.lr .camp-btn em{font-style:normal;margin-top:8px;text-align:center;font-weight:800;padding:8px;border-radius:10px;background:#fff;color:#14110A}
+.lr .camp-btn.mine{border-color:#fff}
+.lr .camp-btn.live em{background:rgba(61,220,132,.18);color:#7BE3A6}
+.lr .camp-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.lr .camp-live{display:inline-flex;align-items:center;gap:7px;font-weight:900;font-size:18px;color:#fff;background:#D92B3A;padding:5px 12px;border-radius:10px}
+.lr .camp-live i{width:9px;height:9px;border-radius:50%;background:#fff;animation:blink 1.4s infinite}
+.lr .camp-where{font-size:13px;color:#E9B6BC;flex:1}
+.lr .camp-frame{aspect-ratio:4/3;background:#000;border-radius:14px;overflow:hidden;border:1px solid rgba(255,90,105,.35)}
+.lr .camp-frame iframe{width:100%;height:100%;border:0;display:block}
+.lr .camp-tips{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:13.5px;line-height:1.5}
+.lr .camp-alt{font-size:13px;color:#FF8C96;font-weight:700}
+.lr .camc.live{border-color:rgba(61,220,132,.6)}
+.lr.lr-tv .tv-foot .cam-ctl button i{display:inline-block;width:.5em;height:.5em;border-radius:50%;background:#55607A;margin-right:.4em;vertical-align:.1em}
+.lr.lr-tv .tv-foot .cam-ctl button.live i{background:#3DDC84;box-shadow:0 0 .4em #3DDC84}
+.lr .bc-cam{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;font-size:13px;color:#E9B6BC}
+.lr .bc-cam .cam-ctl{display:inline-flex;gap:6px;flex-wrap:wrap}
+.lr .bc-cam .cam-ctl button{height:30px;padding:0 10px;border-radius:8px;border:1px solid rgba(255,90,105,.3);background:rgba(255,255,255,.04);color:#F7EDEE;font-weight:700;font-size:12.5px;cursor:pointer}
+.lr .bc-cam .cam-ctl button[aria-pressed="true"]{background:#D92B3A;border-color:#fff}
+.lr .bc-cam .cam-ctl button i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#55607A;margin-right:5px}
+.lr .bc-cam .cam-ctl button.live i{background:#3DDC84}

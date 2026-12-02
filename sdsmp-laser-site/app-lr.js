@@ -234,7 +234,7 @@ function Shell({ st }) {
     <div class=${'scrim' + (menu ? ' open' : '')} onClick=${() => setMenu(false)}></div>
     <${Rail} route=${route} nav=${nav} open=${menu} canEdit=${canEdit} st=${st} onAccess=${() => setAccess(true)} />
     <main class="main" id="main">
-      ${st.role === 'staff' && route !== 'cp' ? html`<div class="banner small"><${Icon} n="flag" /><div>지점 요원으로 들어왔습니다. 경기 중에는 <a href="#cp" onClick=${e => { e.preventDefault(); nav.go('cp'); }}>지점 버튼</a> 화면을 켜 두세요. 기록과 설정은 선생님 계정에서 바꿉니다.</div></div>` : null}
+      ${st.role === 'staff' && route !== 'cp' && route !== 'cam' ? html`<div class="banner small"><${Icon} n="flag" /><div>지점 요원으로 들어왔습니다. 경기 중에는 <a href="#cp" onClick=${e => { e.preventDefault(); nav.go('cp'); }}>지점 버튼</a> 화면을 켜 두세요. 기록과 설정은 선생님 계정에서 바꿉니다.</div></div>` : null}
       ${st.role === 'viewer' ? html`<div class="banner small"><${Icon} n="tv" /><div>TV 화면으로 들어왔습니다. 위의 「TV 화면」 버튼을 누르면 송출이 시작됩니다.</div></div>` : null}
       ${body}
     </main>
