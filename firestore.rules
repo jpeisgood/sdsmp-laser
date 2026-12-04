@@ -13,6 +13,10 @@ service cloud.firestore {
     function isMember() { return isOwner() || hasRole(); }
     function google() { return signed() && request.auth.token.firebase.sign_in_provider == 'google.com'; }
 
+    // 규칙 버전 확인용 (사이트가 '규칙이 최신인지' 스스로 점검한다). 규칙을 고칠 때마다 숫자를 올린다.
+    match /probe/v3 {
+      allow get: if signed();
+    }
     // 관리자 자리: 처음 한 번, 구글로 로그인한 선생님이 차지한다
     match /meta/owner {
       allow read: if signed();
@@ -48,6 +52,13 @@ service cloud.firestore {
     match /lr_audit/{id}   { allow read: if isMember(); allow write: if isEditor(); }
     match /lr_media/{id}   { allow read: if isMember(); allow write: if isEditor(); }
     match /lr_signs/{id}   { allow read: if isMember(); allow write: if isEditor(); }
+    // 코스 지점 통과 기록: 체육회 지점 요원(staff)도 자기 이름으로 남길 수 있다
+    match /lr_cp/{id} {
+      allow read: if isMember();
+      allow create, update: if (isEditor() || (hasRole() && get(rolePath()).data.role == 'staff'))
+        && request.resource.data.by == request.auth.uid;
+      allow delete: if isEditor() || (signed() && resource.data.by == request.auth.uid);
+    }
     // TV 공지 글꼴 등 공통 TV 설정
     match /config/{id}     { allow read: if isMember(); allow write: if isEditor(); }
     // 활동 기록: 각자 자기 칸에만 쓰고, 관리자만 읽는다

@@ -97,7 +97,7 @@ const Ticker=(()=>{
    - 레이저런 화면을 처음 열 때 start()가 불린다. 그 전에는 풋살 쪽에 구독을 하나도 더하지 않는다.
    ========================================================================== */
 const Store=(()=>{
-  const COLS=['config','classes','matches','runs','audit','media'];
+  const COLS=['config','classes','matches','runs','audit','media','cp'];
   const dbPath=c=>'lr_'+c;
   const raw={},data={},queues={};
   COLS.forEach(c=>{raw[c]={};data[c]={};});
@@ -243,6 +243,8 @@ const Store=(()=>{
   S.merge=(c,id,patch)=>{if(!guard())return false;enqueue(c,id,'merge',patch);return true;};
   S.set=(c,id,d)=>{if(!guard())return false;enqueue(c,id,'set',d);return true;};
   S.remove=(c,id)=>{if(!guard())return false;enqueue(c,id,'del',null);return true;};
+  // 권한 확인 없이 보내기: 체육회 지점 요원의 「통과」 기록처럼 편집 권한이 없어도 쓸 수 있는 곳(보안 규칙이 판단)
+  S.put=(c,id,op,d)=>{if(S.mode==='init'){toast('데이터를 불러온 뒤 다시 시도해 주세요.','warn');return false;}enqueue(c,id,op,d);return true;};
   S.canWrite=()=>SD.S.canWrite!==false&&!S.readOnly&&S.mode!=='init';
   return S;
 })();
@@ -415,7 +417,7 @@ const Live={
   count(role){
     const ps=(SD.S.peers||[]).filter(p=>!p.sameTab&&p.presence);
     if(role==='tv') return ps.filter(p=>p.presence.mode==='tv').length;
-    if(role==='camera') return ps.filter(p=>p.presence.lrCam).length;
+    if(role==='camera') return ps.filter(p=>p.presence.lrCam||p.presence.camLive).length;
     return 0;
   }
 };
@@ -440,6 +442,7 @@ const DEFAULT_SETTINGS={
   laneCount:6,
   expectedRun1Sec:210,
   expectedRun2Sec:45,
+  tvPace:1.3, // TV 로고가 다음 지점으로 가는 빠르기(실제 주자 속도의 몇 배로 미리 가 있을지)
   recorders:[]
 };
 const DEFAULT_TV={
@@ -463,12 +466,20 @@ const DEFAULT_COURSE_POINTS=[
 const DEFAULT_RANGE_AT=null; // null이면 도면의 사격장 중심(500,356)에 가장 가까운 지점
 /* 기본 배경: 학교 항공사진(성덕중, 위가 북쪽). 사진 전체가 보이도록 도면 높이에 맞추고 양옆은 비워 둔다.
    코스가 학교 밖으로 이어져도 빈 곳 위에 경로를 그릴 수 있다. 실제 코스는 영상을 받아 다시 그린다. */
-const SCHOOL_BG={href:'media/school-aerial.webp',w:1118,h:1216};
+const SCHOOL_BG={href:'media/school-top.webp',w:963,h:657};
 SCHOOL_BG.sw=560*SCHOOL_BG.w/SCHOOL_BG.h;SCHOOL_BG.sx=(1000-SCHOOL_BG.sw)/2;
-const SCHOOL_PLAY={x0:296,x1:580,y0:326,y1:495,range:{x:438,y:437}}; // 사진 속 운동장(도면 좌표)
-const SCHOOL_COURSE_POINTS=DEFAULT_COURSE_POINTS.map(p=>({x:Math.round(SCHOOL_PLAY.x0+(p.x-54)*(SCHOOL_PLAY.x1-SCHOOL_PLAY.x0)/890),y:Math.round(SCHOOL_PLAY.y0+(p.y-56)*(SCHOOL_PLAY.y1-SCHOOL_PLAY.y0)/456)}));
+/* 학교 위에서 본 사진(성덕중 건물 · 둘레 길). 기본 코스: 후문 쪽에서 출발해 건물을 한 바퀴 돌고, 아래쪽 길의 사격장을 지나 도착.
+   실제 코스는 설정 › 코스에서 점을 끌어 맞춘다. */
+const SCHOOL_PLAY={range:{x:371,y:546}};
+const SCHOOL_COURSE_POINTS=[{x:171,y:524},{x:190,y:443},{x:190,y:341},{x:190,y:239},{x:199,y:149},{x:277,y:132},{x:396,y:132},{x:516,y:132},{x:635,y:130},{x:712,y:119},{x:797,y:128},{x:878,y:183},{x:831,y:256},{x:763,y:324},{x:756,y:426},{x:754,y:535},{x:635,y:546},{x:499,y:546},{x:371,y:546},{x:260,y:546},{x:183,y:546}];
 const presetPoints=preset=>preset==='field'?DEFAULT_COURSE_POINTS:SCHOOL_COURSE_POINTS;
 
+/** 카메라 화질: 휴대폰이 찍는 해상도(VDO.Ninja &quality)와 TV가 받는 비트레이트(kbps) */
+const CAM_Q={
+  std:{label:'보통',sub:'720p · 데이터 적게',push:1,kbps:2500},
+  high:{label:'고화질',sub:'1080p',push:0,kbps:5000},
+  max:{label:'최고',sub:'1080p · 와이파이 좋을 때',push:0,kbps:8000}
+};
 const CFG={
   settings:memoV(()=>({...DEFAULT_SETTINGS,...(Store.doc('config','settings')||{})})),
   tv:memoV(()=>{const d=Store.doc('config','tv')||{};return {...DEFAULT_TV,...d,boards:{...DEFAULT_TV.boards,...(d.boards||{})}};}),
@@ -484,11 +495,64 @@ const CFG={
       bgDim:typeof c.bgDim==='number'?c.bgDim:(onSchool?0.3:0.45),
       // 코스 표시 크기(사격장·로고·선 굵기). 학교 전체 사진 위에서는 작게 그린다.
       markScale:typeof c.markScale==='number'?c.markScale:(onSchool?0.55:1),
+      // 사격장(사로 칸) 크기만 따로: 코스 표시 크기에 곱한다
+      rangeScale:typeof c.rangeScale==='number'?c.rangeScale:(onSchool?0.65:1),
+      // 사격장 그림을 코스 지점(rangeAt)에서 얼마나 옮겨 그렸는지(도면 좌표). 선수는 그 지점에서 사격장으로 들어간다.
+      rangeOffset:c.rangeOffset&&typeof c.rangeOffset.x==='number'?{x:+c.rangeOffset.x||0,y:+c.rangeOffset.y||0}:{x:0,y:0},
       custom:!!(c.points&&c.points.length>=3)
     };
   }),
-  app:memoV(()=>Store.doc('config','app')||{})
+  app:memoV(()=>Store.doc('config','app')||{}),
+  // 코스 중간 지점(체육회 요원이 「통과」를 누르는 곳)과 카메라 중계 설정
+  cp:memoV(()=>{
+    const d=Store.doc('config','cp')||{};
+    const count=clamp(+d.count||12,0,24);
+    const saved=Array.isArray(d.points)?d.points:[];
+    const points=Array.from({length:count},(_,i)=>{
+      const n=i+1,o=saved.find(x=>x&&x.n===n)||{};
+      return {n,p:typeof o.p==='number'?o.p:null,uid:o.uid||null,name:o.name||''};
+    });
+    // 카메라(CAM)는 지점과 따로: 개수 · 위치를 따로 정한다
+    const camCount=clamp(d.camCount==null?6:+d.camCount,0,12);
+    const savedCams=Array.isArray(d.cams)?d.cams:[];
+    const cams=Array.from({length:camCount},(_,i)=>{const n=i+1,o=savedCams.find(x=>x&&x.n===n)||{};return {n,p:typeof o.p==='number'?o.p:null,name:o.name||''};});
+    return {count,points,len:+d.len||350,room:d.room||'',camOn:d.camOn!==false,camCount,cams,camQ:CAM_Q[d.camQ]?d.camQ:'high'};
+  })
 };
+/** 사격장 위치(코스 비율). 설정에 없으면 도면에서 계산한다. */
+const courseRangeAt=memoV(()=>{const c=CFG.course();return c.rangeAt==null?defaultRangeAt(buildCourse(c.points),c.bgPreset):c.rangeAt;});
+/** 지점 위치: 저장된 값이 없으면 출발~도착 사이에 고르게, 사격장 바로 옆은 비켜서 둔다. 코스 순서(p)대로. */
+const cpList=memoV(()=>{
+  const cfg=CFG.cp(),ra=courseRangeAt(),N=cfg.count;
+  return cfg.points.map((x,i)=>{
+    let p=x.p;
+    if(p==null){p=.04+.92*(i+.5)/Math.max(1,N);if(Math.abs(p-ra)<.03)p=ra+(p<ra?-.03:.03);}
+    return {...x,p:clamp(p,.005,.995)};
+  }).sort((a,b)=>a.p-b.p);
+});
+/** 카메라 위치: 저장된 값이 없으면 코스에 고르게 둔다. 번호 순서대로. */
+const camList=memoV(()=>{
+  const cfg=CFG.cp(),N=cfg.camCount;
+  return cfg.cams.map((x,i)=>({...x,p:clamp(x.p==null?.06+.88*(i+.5)/Math.max(1,N):x.p,.005,.995)}));
+});
+/** 지점 통과 기록 찾아보기: idx[달리기 문서][주자 번호][지점 번호] = 누른 시각 */
+const cpIndex=memoV(()=>{
+  const idx={};
+  Store.list('cp').forEach(x=>{if(!x||!x.runId||x.t==null)return;const a=idx[x.runId]||(idx[x.runId]={}),b=a[x.leg]||(a[x.leg]={});b[x.point]=x.t;});
+  return idx;
+});
+/** 사람이 서 있는 지점: 배정된 지점 · 지금 「지점 버튼」을 켠 요원의 지점 · 한 번이라도 눌린 지점.
+    빈 지점에서는 로고를 멈춰 세우지 않는다(아무도 누르지 않아 멈춰 버리는 일을 막는다). */
+let _manP=null,_manV=-1,_manS=null;
+function cpManned(){
+  if(_manS&&_manV===Store.version&&_manP===SD.S.peers) return _manS;
+  const set=new Set();
+  CFG.cp().points.forEach(c=>{if(c.uid||c.name)set.add(c.n);});
+  (SD.S.peers||[]).forEach(p=>{const n=p.presence&&p.presence.cpPoint;if(n)set.add(+n);});
+  Store.list('cp').forEach(x=>{if(x&&x.point)set.add(x.point);});
+  _manP=SD.S.peers;_manV=Store.version;_manS=set;
+  return set;
+}
 const LR={
   showSample:LS.get('showSample',false),
   recorder(){return LS.get('recorder','')||SD.S.me.name||'미지정';}
@@ -571,9 +635,8 @@ function effectiveTimeStr(m){
 function teamLabel(m){
   const cs=(m&&m.classIds||[]).map(id=>Store.doc('classes',id)).filter(Boolean);
   if(!cs.length) return (m&&m.title)||'경기';
-  const groups={};
-  cs.forEach(c=>{(groups[c.grade]=groups[c.grade]||[]).push(c);});
-  return Object.keys(groups).sort().map(g=>g+'학년 '+groups[g].sort((a,b)=>a.num-b.num).map(c=>c.num+'반').join('·')).join(', ');
+  // 헷갈리지 않게 반마다 학년을 붙인다: 1학년 1반, 1학년 2반, 2학년 5반
+  return cs.slice().sort((a,b)=>(a.grade-b.grade)||(a.num-b.num)).map(className).join(', ');
 }
 function nextMatch(list,now){
   const pool=list.filter(m=>m.status==='tbd'||!m.status);
@@ -864,16 +927,21 @@ const slideCount=(id,d)=>id==='duo'?d.male.length+d.female.length:(d[id]||[]).le
 /* ---------- 경기 중 순위: 통과한 구간 수와 그 구간의 (랩타임 + 페널티)로 비교 ---------- */
 function raceTable(m){
   const st=CFG.settings();
+  // 주자 한 명의 기록 지점 순서: [사격장 앞 코스 지점…] 사로 도착 · 사격 완료 [사격장 뒤 코스 지점…] 도착
+  const ra=courseRangeAt(),list=cpList(),before=list.filter(c=>c.p<ra),after=list.filter(c=>c.p>ra);
+  const K=before.length+after.length+3,idx=cpIndex();
   const rows=runsOfMatch(m).map(run=>{
     const team=teamResult(run,st),scale=run.scale||1,cps=[];
     let pen=0;
     (run.order||[]).forEach((_,i)=>{
       const l=legOf(run,i);
       if(!l||run.startedAt==null) return;
-      const r=legResult(run,i,st),lap=t=>toCs((t-run.startedAt)*scale,st.rounding);
-      if(l.t1!=null) cps.push(lap(l.t1)+pen);
-      if(l.t2!=null){pen+=st.includePenalty?r.penCs:0;cps.push(lap(l.t2)+pen);}
-      if(l.t3!=null) cps.push(lap(l.t3)+pen);
+      const r=legResult(run,i,st),lap=t=>toCs((t-run.startedAt)*scale,st.rounding),base=i*K,taps=(idx[run.id]||{})[i]||{};
+      before.forEach((c,j)=>{const t=taps[c.n];if(t!=null&&l.t0!=null&&t>=l.t0&&(l.t1==null||t<=l.t1)) cps[base+j]=lap(t)+pen;});
+      if(l.t1!=null) cps[base+before.length]=lap(l.t1)+pen;
+      if(l.t2!=null){pen+=st.includePenalty?r.penCs:0;cps[base+before.length+1]=lap(l.t2)+pen;}
+      after.forEach((c,j)=>{const t=taps[c.n];if(t!=null&&l.t2!=null&&t>=l.t2&&(l.t3==null||t<=l.t3)) cps[base+before.length+2+j]=lap(t)+pen;});
+      if(l.t3!=null) cps[base+K-1]=lap(l.t3)+pen;
     });
     return {run,team,cps,pen,passed:cps.length,started:run.startedAt!=null||team.done>0};
   });
@@ -885,13 +953,15 @@ function raceTable(m){
     return (a.run.lane||0)-(b.run.lane||0);
   });
   const lead=rows[0];
+  // 앞선 학급과의 차이: 둘 다 기록이 있는 가장 최근 지점에서 비교한다(누르지 못한 지점은 건너뛴다)
+  const gapAt=(r,ld)=>{for(let k=r.passed-1;k>=0;k--) if(r.cps[k]!=null&&ld.cps[k]!=null) return r.cps[k]-ld.cps[k];return null;};
   let rank=0,prevFinal=null;
   rows.forEach((r,i)=>{
     r.rank=(r.team.complete&&r.team.finalCs===prevFinal)?rank:i+1;
     rank=r.rank;prevFinal=r.team.finalCs;
     if(i===0||!lead){r.gapCs=null;return;}
     if(r.team.complete&&lead.team.complete) r.gapCs=r.team.finalCs-lead.team.finalCs;
-    else if(r.passed>0&&lead.cps[r.passed-1]!=null) r.gapCs=r.cps[r.passed-1]-lead.cps[r.passed-1];
+    else if(r.passed>0) r.gapCs=gapAt(r,lead);
     else r.gapCs=null;
   });
   return rows;
@@ -918,9 +988,21 @@ function runProgress(run,t,st,rangeAt){
   if(s.cur<0) return {overall:n,p:1,leg:n-1,phase:'done'};
   const l=legOf(run,s.cur)||{};
   let p=0;
-  if(s.phase==='run1') p=rangeAt*easeProgress((t-l.t0)/expectedMs(run,s.cur,'run1',st));
-  else if(s.phase==='shoot') p=rangeAt;
-  else if(s.phase==='run2') p=rangeAt+(1-rangeAt)*easeProgress((t-l.t2)/expectedMs(run,s.cur,'run2',st));
+  if(s.phase==='run1'||s.phase==='run2'){
+    // 마지막으로 지난 곳(출발 · 사격 완료 · 코스 지점)에서, 이번 주자의 실제 속도로 다음 지점까지 간다.
+    // 다음 지점을 아직 누르지 않았으면 그 바로 앞에서 천천히 멈춘다(easeProgress).
+    const run1=s.phase==='run1',p0=run1?0:rangeAt,p1=run1?rangeAt:1,t0=run1?l.t0:l.t2;
+    const taps=(cpIndex()[run.id]||{})[s.cur]||{};
+    const man=cpManned(),pts=cpList().filter(c=>c.p>p0&&c.p<p1&&(man.has(c.n)||taps[c.n]!=null));
+    let a={p:p0,t:t0};
+    pts.forEach(c=>{const tt=taps[c.n];if(tt!=null&&tt>=a.t&&c.p>a.p)a={p:c.p,t:tt};});
+    const next=pts.find(c=>c.p>a.p+1e-6),pn=next?next.p:p1;
+    let msPerP=expectedMs(run,s.cur,s.phase,st)/Math.max(1e-6,p1-p0);
+    if(a.p>p0&&a.t>t0) msPerP=(a.t-t0)/(a.p-p0);
+    // 다음 지점까지 실제보다 조금 빨리 가서 기다린다(tvPace배). 버튼이 눌리면 거기서 다시 출발한다.
+    const dur=Math.max(400,(pn-a.p)*msPerP/clamp(+st.tvPace||1.3,0.5,3));
+    p=a.p+(pn-a.p)*easeProgress((t-a.t)/dur);
+  }else if(s.phase==='shoot') p=rangeAt;
   return {overall:s.cur+p,p,leg:s.cur,phase:s.phase};
 }
 
@@ -1041,11 +1123,16 @@ const Actions={
       }else Store.remove('runs',r.id);
     });
   },
+  /** 그 경기의 지점 통과 기록(체육회 요원이 누른 것)도 지운다. 남겨 두면 다시 시작한 경기에서 버튼이 '이미 누름'으로 보인다. */
+  wipeCp(matchId){
+    Object.entries(Store.col('cp')).forEach(([id,x])=>{if(x&&x.matchId===matchId)Store.remove('cp',id);});
+  },
   resetMatch(id,by){
     const m=Store.doc('matches',id);
     if(!m||!Store.canWrite()) return;
     const had=allRecords().filter(r=>r.matchId===id);
     this.wipeRuns(m);
+    this.wipeCp(id);
     Store.merge('matches',id,{status:'tbd',startedAt:null,finishedAt:null});
     Signs.clearMatch(id);
     if(had.length&&by!=='sim') this.log({kind:'reset',matchId:id,matchTitle:m.title,reason:'경기 기록 초기화 ('+had.length+'건)',by:LR.recorder(),sample:!!m.sample});
@@ -1163,6 +1250,7 @@ const Actions={
     const n=allRecords().filter(r=>ids.has(r.matchId)).length;
     ms.forEach(m=>{
       this.wipeRuns(m);
+      this.wipeCp(m.id);
       if((m.status&&m.status!=='tbd')||m.startedAt!=null||m.finishedAt!=null) Store.merge('matches',m.id,{status:'tbd',startedAt:null,finishedAt:null});
       Signs.clearMatch(m.id);
     });
@@ -3152,10 +3240,12 @@ function BroadcastPage(){
   SD.useStore();
   const can=Store.canWrite();
   const tvN=Live.count('tv'),camN=Live.count('camera');
+  const tc=useTvCam();
   return html`<div class="page">
     <div class="broadcast-top">
       <div class="ltv-frame-wrap">
-        <div class="ltv-frame"><${TvBody} embedded/></div>
+        <div class="ltv-frame"><${TvBody} embedded tc=${tc}/></div>
+        ${camPoints().length?html`<div class="bc-cam"><span>카메라 (이 화면 미리보기)</span><${CamCtl} tc=${tc} suggest=${camSuggest(tvLiveMatch(CFG.tv(),Live.now()),Live.now(),liveCams())}/></div>`:null}
       </div>
       <${Panel} title="TV 송출" class="tv-launch">
         <p class="dim">전자칠판의 브라우저에서 SDSMP를 열고, 종목을 레이저런으로 고른 뒤 아래 버튼을 눌러 전체 화면으로 전환합니다.</p>
@@ -3494,8 +3584,28 @@ function RuleSettings(){
         <${Field} label="출발 → 사로 도착 (초)"><input id="rule-e1" type="number" min="5" value=${st.expectedRun1Sec} onChange=${e=>save({expectedRun1Sec:Math.max(5,+e.target.value||210)})}/><//>
         <${Field} label="사격 후 → 도착 (초)"><input id="rule-e2" type="number" min="1" value=${st.expectedRun2Sec} onChange=${e=>save({expectedRun2Sec:Math.max(1,+e.target.value||45)})}/><//>
       </div>
+      <${Field} label=${'로고 이동 빠르기 · '+(+st.tvPace||1.3).toFixed(1)+'배'} hint="지점 버튼 사이에서 로고가 움직이는 빠르기입니다. 높이면 다음 지점에 더 빨리 다가가 기다리고, 버튼이 눌리면 이어서 달립니다.">
+        <input id="rule-pace" type="range" min="0.8" max="2.5" step="0.1" value=${+st.tvPace||1.3} onChange=${e=>save({tvPace:+e.target.value})}/>
+      <//>
     <//>
   </div>`;
+}
+/** 코스 편집기에서 사격장 그림을 직접 다루는 손잡이: 끌어서 옮기기 · 위 동그라미로 돌리기 · 모서리 네모로 크기 · 코스 위 ◆로 들어가는 지점 */
+function RangeHandles({frame,onDown,active}){
+  const {c,c0,rk,halfW}=frame,rad=frame.angle*Math.PI/180,cos=Math.cos(rad),sin=Math.sin(rad);
+  const W=(lx,ly)=>({x:c.x+(lx*cos-ly*sin)*rk,y:c.y+(lx*sin+ly*cos)*rk});
+  const corners=[W(-halfW-8,-206),W(halfW+8,-206),W(halfW+8,-20),W(-halfW-8,-20)];
+  const pts=corners.map(p=>p.x.toFixed(1)+','+p.y.toFixed(1)).join(' ');
+  const top=W(0,-206),up={x:sin,y:-cos},rot={x:top.x+up.x*30,y:top.y+up.y*30};
+  const size=corners[1];
+  const dn=m=>e=>{e.preventDefault();e.stopPropagation();onDown(m,e);};
+  return html`<g class=${'rh'+(active?' on':'')}>
+    <polygon class="rh-body" points=${pts} onPointerDown=${dn('move')}><title>끌어서 사격장 옮기기</title></polygon>
+    <line class="rh-stem" x1=${top.x} y1=${top.y} x2=${rot.x} y2=${rot.y}></line>
+    <circle class="rh-rot" cx=${rot.x} cy=${rot.y} r="9" onPointerDown=${dn('rot')}><title>돌려서 방향 바꾸기</title></circle>
+    <rect class="rh-size" x=${size.x-7} y=${size.y-7} width="14" height="14" rx="3" onPointerDown=${dn('size')}><title>끌어서 크기 바꾸기</title></rect>
+    <g class="rh-anchor" transform=${'translate('+c0.x.toFixed(1)+','+c0.y.toFixed(1)+') rotate(45)'} onPointerDown=${dn('anchor')}><rect x="-7" y="-7" width="14" height="14"></rect><title>코스에서 사격장으로 들어가는 곳 (끌어서 옮기기)</title></g>
+  </g>`;
 }
 function CourseSettings(){
   useStore();
@@ -3507,50 +3617,79 @@ function CourseSettings(){
   const [dim,setDim]=useState(saved.bgDim);
   const [preset,setPreset]=useState(saved.bgPreset);
   const [k,setK]=useState(saved.markScale);
+  const [rs,setRs]=useState(saved.rangeScale);
+  const [off,setOff]=useState(saved.rangeOffset);
   const [busy,setBusy]=useState(false);
   const [drag,setDrag]=useState(null);
+  const [rdrag,setRdrag]=useState(null); // 사격장 손잡이: {m, sx, sy, off, rs}
   const [draw,setDraw]=useState(false);
   const svgRef=useRef(null);
   const geo=useMemo(()=>buildCourse(pts),[pts]);
   const ra=rangeAt==null?defaultRangeAt(geo,preset):rangeAt;
+  const frame=rangeFrame(geo,ra,angle,st.laneCount,k,rs,off);
   const toLocal=e=>{
     const svg=svgRef.current;
     const pt=svg.createSVGPoint();pt.x=e.clientX;pt.y=e.clientY;
     const r=pt.matrixTransform(svg.getScreenCTM().inverse());
     return {x:Math.round(clamp(r.x,0,1000)),y:Math.round(clamp(r.y,0,560))};
   };
+  const rangeDown=(m,e)=>{
+    const p=toLocal(e);
+    try{e.currentTarget.ownerSVGElement&&e.currentTarget.ownerSVGElement.setPointerCapture(e.pointerId);}catch(x){}
+    setRdrag({m,sx:p.x,sy:p.y,off:{...off},rs});
+  };
+  const rangeMove=e=>{
+    if(!rdrag) return;
+    const p=toLocal(e),c=frame.c;
+    if(rdrag.m==='move') setOff({x:Math.round(rdrag.off.x+p.x-rdrag.sx),y:Math.round(rdrag.off.y+p.y-rdrag.sy)});
+    else if(rdrag.m==='rot'){
+      let a=Math.atan2(p.x-c.x,-(p.y-c.y))*180/Math.PI;
+      for(const s of [-180,-90,0,90,180]) if(Math.abs(a-s)<4) a=s; // 반듯한 각도에 살짝 붙는다
+      setAngle(Math.round(a));
+    }else if(rdrag.m==='size'){
+      const d0=Math.hypot(rdrag.sx-c.x,rdrag.sy-c.y)||1,d1=Math.hypot(p.x-c.x,p.y-c.y);
+      setRs(Math.round(clamp(rdrag.rs*d1/d0,0.2,2)*20)/20); // 슬라이더 눈금(5%)에 맞춘다
+    }else if(rdrag.m==='anchor'){
+      // 들어가는 곳을 옮겨도 그림은 제자리에 두도록 옮김 값을 함께 고친다
+      const np=clamp(geo.nearest(p.x,p.y),.02,.99),a0=geo.at(ra),a1=geo.at(np);
+      setRangeAt(np);setOff(o=>({x:Math.round(o.x+a0.x-a1.x),y:Math.round(o.y+a0.y-a1.y)}));
+    }
+  };
   const save=()=>{
-    Actions.saveConfig('course',{points:pts,rangeAt:ra,rangeAngle:angle,bgDim:dim,bgPreset:preset,markScale:k});
+    Actions.saveConfig('course',{points:pts,rangeAt:ra,rangeAngle:angle,bgDim:dim,bgPreset:preset,markScale:k,rangeScale:rs,rangeOffset:off});
     toast('코스를 저장했습니다. TV 화면에 바로 반영됩니다.','ok');
   };
   // 기본 배경 바꾸기: 저장된 경로가 없으면 그 배경에 맞는 기본 경로·크기로 함께 바꾼다
   const pickPreset=v=>{
     setPreset(v);
-    if(!saved.custom){setPts(presetPoints(v));setRangeAt(null);setAngle(0);}
-    if(!saved.bgId){setK(v==='field'?1:0.55);setDim(v==='field'?0.45:0.3);}
+    if(!saved.custom){setPts(presetPoints(v));setRangeAt(null);setAngle(0);setOff({x:0,y:0});}
+    if(!saved.bgId){setK(v==='field'?1:0.55);setRs(v==='field'?1:0.65);setDim(v==='field'?0.45:0.3);}
   };
   const up=async f=>{
     setBusy(true);
     try{
       const r=await MediaStore.put(f,f.type||'image/jpeg');
       if(saved.bgId) MediaStore.del(saved.bgId);
-      Actions.saveConfig('course',{bgId:r.id,points:pts,rangeAt:ra,rangeAngle:angle,bgDim:dim,bgPreset:preset,markScale:k});
+      Actions.saveConfig('course',{bgId:r.id,points:pts,rangeAt:ra,rangeAngle:angle,bgDim:dim,bgPreset:preset,markScale:k,rangeScale:rs,rangeOffset:off});
       toast('코스 사진을 등록했습니다. 사진 위에 경로를 그려 주세요.','ok');
     }catch(e){toast(uploadErrorText(e),'error');}
     setBusy(false);
   };
-  const restore=()=>{setPts(presetPoints(preset));setRangeAt(null);setAngle(0);};
+  const restore=()=>{setPts(presetPoints(preset));setRangeAt(null);setAngle(0);setOff({x:0,y:0});};
+  const moved=Math.abs(off.x)+Math.abs(off.y)>0;
   return html`<${Panel} title="코스 일러스트 · 사진" right=${html`<button id="course-save" class="btn btn-primary" onClick=${save}>코스 저장</button>`}>
     <div class="course-edit">
-      <div class="course-stage" onPointerMove=${e=>{if(drag!=null){const p=toLocal(e);setPts(a=>a.map((x,i)=>i===drag?p:x));}}} onPointerUp=${()=>setDrag(null)} onPointerLeave=${()=>setDrag(null)}>
-        <${CourseSvg} svgRef=${svgRef} geo=${geo} rangeAt=${ra} rangeAngle=${angle} laneCount=${st.laneCount} bgId=${saved.bgId} bgDim=${dim} preset=${preset} k=${k} onBgClick=${draw?e=>{if(e.target.closest&&e.target.closest('.pt'))return;setPts(a=>[...a,toLocal(e)]);}:null}>
+      <div class="course-stage" onPointerMove=${e=>{if(rdrag){rangeMove(e);return;}if(drag!=null){const p=toLocal(e);setPts(a=>a.map((x,i)=>i===drag?p:x));}}} onPointerUp=${()=>{setDrag(null);setRdrag(null);}} onPointerCancel=${()=>{setDrag(null);setRdrag(null);}} onPointerLeave=${()=>{if(!rdrag)setDrag(null);}}>
+        <${CourseSvg} svgRef=${svgRef} geo=${geo} rangeAt=${ra} rangeAngle=${angle} laneCount=${st.laneCount} bgId=${saved.bgId} bgDim=${dim} preset=${preset} k=${k} rs=${rs} off=${off} onBgClick=${draw?e=>{if(e.target.closest&&(e.target.closest('.pt')||e.target.closest('.rh')))return;setPts(a=>[...a,toLocal(e)]);}:null}>
+          ${geo.empty?null:html`<${RangeHandles} frame=${frame} active=${!!rdrag} onDown=${rangeDown}/>`}
           ${pts.map((p,i)=>html`<g key=${i} transform=${'translate('+p.x+','+p.y+') scale('+Math.max(k,.6)+')'} class="pt ${i===0?'pt-start':i===pts.length-1?'pt-end':''}" onPointerDown=${e=>{e.stopPropagation();e.preventDefault();setDrag(i);}}>
             <circle r="9"></circle><text y="3.6" text-anchor="middle">${i+1}</text>
           </g>`)}
         <//>
+        <p class="course-tip">사격장 그림: <b>끌어서 옮기기</b> · 위 <b>동그라미</b>로 돌리기 · 모서리 <b>네모</b>로 크기 · 코스 위 <b>◆</b>는 선수가 사격장으로 들어가는 곳</p>
       </div>
       <div class="course-side">
-        <${ImageSlot} label="코스 사진" wide assetId=${saved.bgId} busy=${busy} onFile=${up} onRemove=${()=>{MediaStore.del(saved.bgId);Actions.saveConfig('course',{bgId:null});}} hint="운동장 사진을 찍어 올리면 일러스트 대신 사진 위에 코스가 표시됩니다."/>
+        ${window.SD_LASER_ONLY?null:html`<${ImageSlot} label="코스 사진" wide assetId=${saved.bgId} busy=${busy} onFile=${up} onRemove=${()=>{MediaStore.del(saved.bgId);Actions.saveConfig('course',{bgId:null});}} hint="운동장 사진을 찍어 올리면 일러스트 대신 사진 위에 코스가 표시됩니다."/>`}
         ${saved.bgId?null:html`<${Field} label="기본 배경" hint="코스 사진을 올리지 않았을 때 보이는 배경입니다.">
           <div class="seg" role="group" aria-label="기본 배경">
             <button type="button" aria-pressed=${String(preset!=='field')} onClick=${()=>pickPreset('school')}>학교 항공사진</button>
@@ -3560,17 +3699,23 @@ function CourseSettings(){
         <${Field} label=${'코스 표시 크기 · '+Math.round(k*100)+'%'} hint="사격장·로고·경로 굵기를 함께 줄이거나 키웁니다. 학교 전체 사진에서는 작게 두세요.">
           <input id="course-scale" type="range" min="0.35" max="1" step="0.05" value=${k} onInput=${e=>setK(+e.target.value)}/>
         <//>
-        <${Field} label="사격 구간 위치" hint="코스 전체에서 사로가 있는 지점">
+        <${Field} label=${'사격장 크기 · '+Math.round(rs*100)+'%'} hint="그림 모서리의 네모를 끌어도 됩니다. 사로에 선 로고도 칸에 맞춰 작아집니다.">
+          <input id="course-range-size" type="range" min="0.2" max="2" step="0.05" value=${rs} onInput=${e=>setRs(+e.target.value)}/>
+        <//>
+        <${Field} label=${'사격장 방향 · '+angle+'°'} hint="그림 위의 동그라미를 끌어 돌려도 됩니다."><input id="course-angle" type="range" min="-180" max="180" step="1" value=${angle} onInput=${e=>setAngle(+e.target.value)}/><//>
+        <${Field} label="사격장으로 들어가는 곳" hint="코스 위 ◆ 위치. 선수 로고가 여기서 사격장으로 들어갑니다.">
           <input id="course-range" type="range" min="0.05" max="0.98" step="0.005" value=${ra} onInput=${e=>setRangeAt(+e.target.value)}/>
         <//>
-        <${Field} label="사격장 방향"><input id="course-angle" type="range" min="-180" max="180" step="5" value=${angle} onInput=${e=>setAngle(+e.target.value)}/><//>
+        <div class="course-btns">
+          <button id="course-range-reset" class="btn" disabled=${!moved&&angle===0} onClick=${()=>{setOff({x:0,y:0});setAngle(0);}}>사격장 제자리로</button>
+        </div>
         <div class="course-btns">
           <button id="course-draw" class="btn ${draw?'btn-primary':''}" onClick=${()=>setDraw(!draw)}>${draw?'점 찍기 끝내기':'클릭으로 점 추가'}</button>
           <button class="btn" onClick=${()=>{setPts([]);setDraw(true);}}>경로 새로 그리기</button>
           <button class="btn" disabled=${!pts.length} onClick=${()=>setPts(a=>a.slice(0,-1))}>마지막 점 삭제</button>
           <button class="btn btn-ghost" onClick=${restore}>기본 코스로</button>
         </div>
-        <p class="field-hint">번호 순서대로 달립니다. 1번이 출발, 마지막 번호가 도착입니다. 점은 끌어서 옮길 수 있습니다.</p>
+        <p class="field-hint">번호 순서대로 달립니다. 1번이 출발, 마지막 번호가 도착입니다. 점은 끌어서 옮길 수 있습니다. 다 고치면 「코스 저장」을 누르세요.</p>
       </div>
     </div>
   <//>`;
@@ -4092,11 +4237,13 @@ function buildCourse(points){
 }
 const defaultRangeAt=(geo,preset)=>preset==='field'||!preset?geo.nearest(500,356):geo.nearest(SCHOOL_PLAY.range.x,SCHOOL_PLAY.range.y);
 /* k = 코스 표시 크기. 사격장은 k배로 그리고, 로고가 서는 사로 자리도 같은 비율로 맞춘다. */
-function rangeFrame(geo,rangeAt,angle,laneCount,k=1){
-  const c=geo.at(rangeAt),rad=(angle||0)*Math.PI/180,cos=Math.cos(rad),sin=Math.sin(rad);
+function rangeFrame(geo,rangeAt,angle,laneCount,k=1,rs=1,off=null){
+  const c0=geo.at(rangeAt),c={x:c0.x+((off&&+off.x)||0),y:c0.y+((off&&+off.y)||0),a:c0.a},rad=(angle||0)*Math.PI/180,cos=Math.cos(rad),sin=Math.sin(rad);
   const spacing=Math.min(62,380/Math.max(laneCount,1));
-  const world=(lx,ly)=>({x:c.x+(lx*cos-ly*sin)*k,y:c.y+(lx*sin+ly*cos)*k});
-  return {c,spacing,k,angle:angle||0,world,slot:lane=>world((lane-(laneCount+1)/2)*spacing,-32)};
+  const rk=k*rs; // 사격장은 코스 표시 크기 × 사격장 크기
+  const world=(lx,ly)=>({x:c.x+(lx*cos-ly*sin)*rk,y:c.y+(lx*sin+ly*cos)*rk});
+  const halfW=(laneCount/2)*spacing+10;
+  return {c,c0,spacing,k,rs,rk,halfW,angle:angle||0,world,slot:lane=>world((lane-(laneCount+1)/2)*spacing,-32)};
 }
 function SvgPill({x,y,text,cls,k=1}){
   const w=text.length*15.5+26;
@@ -4107,8 +4254,9 @@ function SvgPill({x,y,text,cls,k=1}){
   </g>`;
 }
 /** 경기 코스 도면. 코스 사진을 등록하면 사진 위에 같은 경로를 그린다. */
-function CourseSvg({svgRef,geo,rangeAt,rangeAngle,laneCount,bgId,bgDim,onBgClick,children,preset='school',k=1}){
-  const frame=rangeFrame(geo,rangeAt,rangeAngle,laneCount,k);
+function CourseSvg({svgRef,geo,rangeAt,rangeAngle,laneCount,bgId,bgDim,onBgClick,children,preset='school',k=1,rs=1,off=null}){
+  const frame=rangeFrame(geo,rangeAt,rangeAngle,laneCount,k,rs,off);
+  const moved=Math.hypot(frame.c.x-frame.c0.x,frame.c.y-frame.c0.y)>2;
   const bg=bgId?MediaStore.url(bgId):null,school=!bgId&&preset!=='field',B=SCHOOL_BG;
   const S=geo.at(0),F=geo.at(1),R=geo.at(rangeAt*.5);
   const toC=Math.atan2(geo.cy-R.y,geo.cx-R.x);
@@ -4154,7 +4302,8 @@ function CourseSvg({svgRef,geo,rangeAt,rangeAngle,laneCount,bgId,bgDim,onBgClick
       <path class="track-run2" d=${geo.sub(rangeAt,1)} style=${k<.9?'stroke-width:'+(3.5*Math.max(k,.7)).toFixed(2)+'px':''}></path>
       ${chevrons}
     `}
-    <g transform=${'translate('+frame.c.x.toFixed(1)+','+frame.c.y.toFixed(1)+') rotate('+frame.angle+') scale('+k+')'} class="range">
+    ${moved&&!geo.empty?html`<path class="range-link" d=${'M'+frame.c0.x.toFixed(1)+' '+frame.c0.y.toFixed(1)+'L'+frame.c.x.toFixed(1)+' '+frame.c.y.toFixed(1)} style=${'stroke-width:'+(3*Math.max(k,.6)).toFixed(1)+'px'}></path>`:null}
+    <g transform=${'translate('+frame.c.x.toFixed(1)+','+frame.c.y.toFixed(1)+') rotate('+frame.angle+') scale('+frame.rk+')'} class="range">
       <rect class="range-box" x=${-halfW-8} y="-206" width=${halfW*2+16} height="186" rx="6"></rect>
       ${Array.from({length:laneCount},(_,i)=>{
         const lx=(i+1-(laneCount+1)/2)*frame.spacing;
@@ -4193,13 +4342,14 @@ function TvPlayerLine({row,st}){
   const l=legOf(run,s.cur),p=playerOf(c,(l&&l.playerId)||run.order[s.cur]);
   return html`<span class="tm-sub"><b>${s.cur+1}번</b> ${p?p.name:''} · <em class=${'ph-'+s.phase}>${PHASE_KO[s.phase]}</em> <i class="num" data-ph=${run.classId}></i></span>`;
 }
-function RaceScene({match,media}){
+function RaceScene({match,media,cam}){
   useStore();
   const st=CFG.settings(),course=CFG.course();
   const geoKey=JSON.stringify(course.points);
   const geo=useMemo(()=>buildCourse(course.points),[geoKey]);
   const rangeAt=course.rangeAt==null?defaultRangeAt(geo,course.bgPreset):course.rangeAt;
-  const frame=useMemo(()=>rangeFrame(geo,rangeAt,course.rangeAngle,st.laneCount,course.markScale),[geo,rangeAt,course.rangeAngle,st.laneCount,course.markScale]);
+  const offKey=course.rangeOffset.x+','+course.rangeOffset.y;
+  const frame=useMemo(()=>rangeFrame(geo,rangeAt,course.rangeAngle,st.laneCount,course.markScale,course.rangeScale,course.rangeOffset),[geo,rangeAt,course.rangeAngle,st.laneCount,course.markScale,course.rangeScale,offKey]);
   const table=raceTable(match);
   const teams=table.map(r=>{
     const c=Store.doc('classes',r.run.classId);
@@ -4208,7 +4358,7 @@ function RaceScene({match,media}){
   const byId={};
   table.forEach(r=>{byId[r.run.classId]=r;});
   const model=useRef(null);
-  model.current={teams,st,geo,frame,rangeAt,byId,table,tokenScale:(Math.min(1,frame.spacing/58)*frame.k).toFixed(3)};
+  model.current={teams,st,geo,frame,rangeAt,byId,table,tokenScale:(Math.min(1,frame.spacing*frame.rs/58)*frame.k).toFixed(3)};
   const root=useRef(null);
   const orderKey=table.map(r=>r.run.classId).join();
   const prevOrder=useRef(null);
@@ -4300,7 +4450,9 @@ function RaceScene({match,media}){
     <div class="ltv-left">
       ${media?html`<div class="ltv-media">${media}</div>`:null}
       <div class="ltv-course">
-        <${CourseSvg} geo=${geo} rangeAt=${rangeAt} rangeAngle=${course.rangeAngle} laneCount=${st.laneCount} bgId=${course.bgId} bgDim=${course.bgDim} preset=${course.bgPreset} k=${course.markScale}>
+        <${CourseSvg} geo=${geo} rangeAt=${rangeAt} rangeAngle=${course.rangeAngle} laneCount=${st.laneCount} bgId=${course.bgId} bgDim=${course.bgDim} preset=${course.bgPreset} k=${course.markScale} rs=${course.rangeScale} off=${course.rangeOffset}>
+          ${cpList().length?html`<${CpMarks} geo=${geo} k=${Math.max(.6,course.markScale*.8)}/>`:null}
+          ${camPoints().length?html`<${CamMarks} geo=${geo} k=${Math.max(.6,course.markScale*.8)} on=${cam} live=${liveCams()}/>`:null}
           ${[...teams].reverse().map((tm,i)=>html`<${MoveToken} key=${tm.id} tm=${tm} rank=${byId[tm.id].started?byId[tm.id].rank:null}/>`)}
         <//>
         ${flashNow?html`<div class="ltv-flash" key=${flashNow.key}><span>${flashNow.text}</span></div>`:null}
@@ -4644,7 +4796,7 @@ const SCENE_TITLE={next:'다음 경기 안내',schedule:'경기 일정'};
 /** TV 화면 본체. TV 송출 메뉴의 미리보기(embedded)와 전체 화면 TV가 함께 쓴다. */
 /* 레이저런 TV는 늘 블랙·레드: 붉은 색조(--tv-h/--tv-s)로 카드·선·글씨를 맞추고, 배경은 Waves가 그린다. */
 const LR_TV_TINT='--tv-h:356;--tv-s:80%;--star:255,178,184;';
-function TvBody({embedded,root,rootClass,rootStyle,head,foot,extra,ctl}){
+function TvBody({embedded,root,rootClass,rootStyle,head,foot,extra,ctl,tc}){
   useStore();
   const now=useNow(500);
   const st=CFG.settings(),tv=CFG.tv();
@@ -4669,6 +4821,12 @@ function TvBody({embedded,root,rootClass,rootStyle,head,foot,extra,ctl}){
   const m=pick.match;
   const isRace=pick.scene==='race'&&m;
   const runs=isRace?runsOfMatch(m):[];
+  // 기자단 카메라: 경기 화면일 때만 코스 위에 띄운다 (자동이면 선두가 다음에 지나갈 카메라)
+  const camScene=isRace||pick.scene==='next';
+  const camN=camScene&&tc&&camPoints().length?(tc.auto?camSuggest(isRace?m:null,now,liveCams()):camPoints().some(c=>c.n===tc.cam)?tc.cam:null):null;
+  // 영상 칸만 화면에 두고, 실제 영상은 CamDeck이 그 위에 겹쳐 보여 준다(화면이 바뀌어도 연결 유지)
+  const camEl=camN?html`<div class="ltv-cam ltv-cam-slot" data-cam=${camN}></div>`:null;
+  const deck=tc&&camPoints().length?html`<${CamDeck} show=${camN} want=${camWant(camN)}/>`:null;
   const lapFn=()=>{
     const mm=m&&Store.doc('matches',m.id);
     const rs=(mm?runsOfMatch(mm):[]).filter(r=>r.startedAt!=null);
@@ -4702,13 +4860,14 @@ function TvBody({embedded,root,rootClass,rootStyle,head,foot,extra,ctl}){
       :html`<i key=${'c'+pick.cycle+'i'+pick.idx+(ctl?'a'+ctl.adj:'')} style=${held?'width:100%;opacity:.45':`animation:tvprog ${rotMs}ms linear forwards;animation-delay:-${Math.min(pick.el,rotMs-50)}ms`}></i>`}</div>
     <div class="tv-stage">
       <div class="tv-slide" key=${sceneKey}>
-        ${isRace?html`<${RaceScene} key=${m.id} match=${m} media=${mediaEl}/>`:null}
-        ${pick.scene==='next'?html`<${NextScene} next=${pick.next} now=${now} media=${mediaEl}/>`:null}
+        ${isRace?html`<${RaceScene} key=${m.id} match=${m} media=${camEl||mediaEl} cam=${camN}/>`:null}
+        ${pick.scene==='next'?html`<${NextScene} next=${pick.next} now=${now} media=${camEl||mediaEl}/>`:null}
         ${pick.scene==='board'?html`<${RankScene} key=${pick.board.id} slide=${pick.board}/>`:null}
         ${pick.scene==='schedule'?html`<${ScheduleScene} now=${now}/>`:null}
       </div>
       ${recFlash?html`<div class="ltv-record"><span>최고 기록 갱신</span><strong><${Tm} v=${fmtCs(recFlash.r.finalCs)}/></strong><em>${recFlash.r.name} · ${className(recFlash.r.cls)} (이전 ${fmtCs(recFlash.prev)})</em></div>`:null}
     </div>
+    ${deck}
     ${showNotice
       ?html`<${AnnounceBar} tag="공지" text=${notice} notice/>`
       :html`<${AnnounceBar} tag="다음 경기" text=${pick.next?announceText(pick.next,now):'오늘 예정된 경기를 모두 마쳤습니다.'} count=${pick.next&&effectiveMs(pick.next)!=null&&effectiveMs(pick.next)-now<864e5&&effectiveMs(pick.next)>now?countdownText(pick.next,now):null}/>`}
@@ -4737,6 +4896,8 @@ function LaserTVInner({onExit}){
   const begin=()=>{setStarted(true);bgm.start();};
   // 이전 · 멈춤 · 다음 (풋살 TV와 같은 버튼 · ← → 스페이스). 경기 중에는 경기 현황을 계속 보여 준다.
   const [ctl,setCtl]=useState({adj:0,hold:null});
+  const tc=useTvCam();
+  const tcRef=useRef(tc);tcRef.current=tc;
   const go=d=>setCtl(c=>c.hold!=null?{...c,hold:c.hold+d}:{...c,adj:c.adj+d});
   const pauseToggle=()=>setCtl(c=>{const p=tvPick(Live.now(),CFG.tv(),c);return c.hold!=null?{adj:p.idx-p.autoIdx,hold:null}:{adj:c.adj,hold:p.idx};});
   const ctlRef=useRef({go,pauseToggle});ctlRef.current={go,pauseToggle};
@@ -4758,6 +4919,8 @@ function LaserTVInner({onExit}){
       else if(e.key==='ArrowRight') ctlRef.current.go(1);
       else if(e.key==='ArrowLeft') ctlRef.current.go(-1);
       else if(e.key===' '){e.preventDefault();ctlRef.current.pauseToggle();}
+      else if(/^[0-9]$/.test(e.key)&&camPoints().length){const cams=camPoints(),i=+e.key;if(i===0)tcRef.current.setCam(null);else if(cams[i-1])tcRef.current.setCam(cams[i-1].n);}
+      else if((e.key==='a'||e.key==='A')&&camPoints().length) tcRef.current.setAuto(!tcRef.current.auto);
     };
     window.addEventListener('keydown',key);
     return()=>{Live.setRole('admin');SD.setPresence({mode:'admin'});window.removeEventListener('keydown',key);};
@@ -4766,7 +4929,8 @@ function LaserTVInner({onExit}){
   const bg=base.bg||{},ns=base.noticeStyle||{},look=SD.noticeVars(ns); // 배경 색은 풋살 TV 것을 따르지 않는다(레이저런은 블랙·레드)
   useEffect(()=>{SD.loadFonts([ns.font]);},[ns.font]);
   const I=SUI.Icon;
-  return html`<${TvBody} root=${root} ctl=${ctl} rootClass=${idle&&started?'hidecursor':''} rootStyle=${look}
+  const liveM=tvLiveMatch(CFG.tv(),Live.now());
+  return html`<${TvBody} root=${root} ctl=${ctl} tc=${tc} rootClass=${idle&&started?'hidecursor':''} rootStyle=${look}
     head=${html`<${SUI.StarField} tv=${true} balls=${false} meteors=${!!bg.meteors} amt=${bg.amt} speed=${bg.speed}/>
       <video class="keepawake" ref=${awakeRef} loop playsInline preload="auto" aria-hidden="true" tabIndex="-1"><source src="media/keepawake.webm" type="video/webm"/><source src="media/keepawake.mp4" type="video/mp4"/></video>`}
     foot=${html`
@@ -4776,6 +4940,7 @@ function LaserTVInner({onExit}){
       ${bgm.on&&bgm.track?html`<span class=${'bgm'+(bgm.playing?' on':'')}><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span><b>${bgm.track.title}</b><span>${bgm.track.artist}</span></span>`:null}
       ${bgm.on&&bgm.blocked?html`<button class="bgm-go" onClick=${bgm.start}><${I} n="music" size=${16}/>음악 재생</button>`:null}
       <div class="ctl">
+        <${CamCtl} tc=${tc} suggest=${camSuggest(liveM,Live.now(),liveCams())}/>
         ${bgm.on?html`<span class="bgm-ctl" role="group" aria-label="배경음악">
           <button aria-label="이전 곡" onClick=${bgm.prev}><${I} n="prev" size=${16}/></button>
           <button aria-label=${bgm.playing?'음악 멈춤':'음악 재생'} onClick=${bgm.playing?bgm.pause:bgm.start}><${I} n=${bgm.playing?'pause':'play'} size=${16}/></button>
@@ -5982,15 +6147,493 @@ function useCss(){
   return ok;
 }
 
+/* ==========================================================================
+   코스 지점 · 카메라
+   - 지점 버튼(cp): 체육회 지점 요원이 선수가 자기 앞을 지나는 순간 그 조끼 색 버튼을 누른다 → TV 코스 위치 · 순위가 바뀐다
+   - 코스 지점 · 카메라(points): 지점 위치(드래그) · 요원 배정 · 스포츠기자단 휴대폰 카메라 링크(QR)
+   - TV: 화면 아래 CAM 버튼으로 기자단 카메라를 골라 경기 화면 위에 띄운다 (VDO.Ninja)
+   ========================================================================== */
+const Me={
+  role:()=>(window.FBX&&FBX.state&&FBX.state.role)||(Store.canWrite()?'editor':'viewer'),
+  uid:()=>(window.FBX&&FBX.state&&FBX.state.user&&FBX.state.user.uid)||(SD.S.me&&SD.S.me.id)||'',
+  name:()=>(window.FBX&&FBX.state&&FBX.state.name)||(SD.S.me&&SD.S.me.name)||''
+};
+const cpDocId=(runId,leg,n)=>runId+'__'+leg+'__'+n;
+/** 통과 기록이 지금 경기 진행과 맞는가: 그 주자가 출발한 뒤 ~ 도착 전에 누른 것만 인정한다(경기를 초기화 · 되돌린 뒤 남은 기록은 무시).
+    사격장 뒤 지점도 앞 지점이 눌리면 바로 누를 수 있으므로 「사격 완료」 전에 누른 것도 인정한다. */
+function cpValid(x,run){
+  if(!x||!run||run.startedAt==null) return false;
+  const l=legOf(run,x.leg);
+  if(!l||l.t0==null) return false;
+  return x.t>=l.t0&&(l.t3==null||x.t<=l.t3);
+}
+/** 이 주자(leg)가 이 지점에서 누른 유효한 통과 기록 */
+const cpTapOf=(run,leg,n)=>{const x=Store.doc('cp',cpDocId(run.id,leg,n));return x&&cpValid(x,run)?x:null;};
+/** 지점 버튼 차례: 바로 앞 지점(코스 순서)에서 그 주자가 눌려야 이 지점 버튼이 켜진다. 1번(맨 앞) 지점은 출발하면 바로 켜진다.
+    - 주자가 사격장에 닿으면(사로 도착) 1구간 지점은 모두 지난 것으로 본다.
+    - 이 지점보다 뒤 지점이 이미 눌렸으면 이 지점은 지나간 것.
+    - 앞 지점 요원이 못 눌렀으면 이 지점에서 버튼을 길게 눌러 통과시킬 수 있다(CpButton). */
+function cpTurn(run,leg,point,phase){
+  const list=cpList(),i=list.findIndex(c=>c.n===point.n);
+  for(let j=i+1;j<list.length;j++) if(cpTapOf(run,leg,list[j].n)) return {st:'passed',by:list[j]};
+  const prev=i>0?list[i-1]:null;
+  if(!prev) return {st:'open'};
+  if(cpTapOf(run,leg,prev.n)) return {st:'open',after:prev};
+  if((phase==='shoot'||phase==='run2')&&cpSeg(prev)==='run1') return {st:'open'};
+  return {st:'wait',on:prev};
+}
+const cpSeg=c=>c.p<courseRangeAt()?'run1':'run2';
+const cpMeters=c=>Math.round(c.p*CFG.cp().len);
+const CP_SEG_KO={run1:'1구간 · 출발 → 사격장',run2:'2구간 · 사격장 → 도착'};
+/* 카메라: 기자단 휴대폰은 push 링크로 보내고, TV는 view 링크로 받는다. 방 이름(room)이 링크 앞부분이라 대회마다 새로 만든다. */
+const CAM_BASE='https://vdo.ninja/';
+const camId=n=>(CFG.cp().room||'sdlr')+'c'+n;
+const camQ=()=>CAM_Q[CFG.cp().camQ]||CAM_Q.high;
+// 휴대폰: 화면 공유 없이(&webcam) 바로 시작(&autostart), 뒷면 카메라(&facing=rear), 해상도(&quality: 0=1080p · 1=720p)
+const camPushUrl=n=>CAM_BASE+'?push='+camId(n)+'&webcam&autostart&facing=rear&quality='+camQ().push+'&label='+encodeURIComponent('CAM'+n);
+// TV: 소리 없이 영상만(&cleanoutput &noaudio), TV 칸 크기에 맞춰 줄이지 않고 원래 해상도로(&scale=100), 비트레이트(&bitrate, kbps)
+const camViewUrl=n=>CAM_BASE+'?view='+camId(n)+'&cleanoutput&noaudio&scale=100&bitrate='+camQ().kbps;
+/** 지금 송출 중인 CAM: 「CAM 켜기」 화면에서 카메라를 켠 기기가 접속 현황에 알린다 */
+function liveCams(){
+  const set=new Set();
+  (SD.S.peers||[]).forEach(p=>{const n=p.presence&&p.presence.camLive;if(n)set.add(+n);});
+  return set;
+}
+// 카메라 영상(VDO.Ninja)은 GitHub 사이트에서만 띄운다. claude.ai 페이지는 바깥 영상을 막을 수 있어 TV에서 숨긴다.
+const LR_SITE='https://jpeisgood.github.io/sdsmp-laser/';
+const camPoints=()=>{const c=CFG.cp();return window.SD_LASER_ONLY&&c.camOn&&c.room?camList():[];};
+/** 추천 카메라: 켜져 있는 카메라 중 선두 학급이 다음에 지나갈 카메라 (경기 전이면 첫 카메라) */
+function camSuggest(m,t,live){
+  const cams=camPoints().filter(c=>!live||live.has(c.n)).sort((a,b)=>a.p-b.p);
+  if(!cams.length) return null;
+  if(!m) return cams[0].n;
+  const rows=raceTable(m).filter(r=>r.started&&!r.team.complete);
+  if(!rows.length) return cams[0].n;
+  const pr=runProgress(rows[0].run,t,CFG.settings(),courseRangeAt());
+  return (cams.find(c=>c.p>=pr.p-.01)||cams[0]).n;
+}
+const CpAct={
+  _last:{},
+  tap(m,run,leg,c){
+    const id=cpDocId(run.id,leg,c.n),t=Live.now();
+    if(t-(this._last[id]||0)<600) return false; // 두 번 눌림 방지
+    this._last[id]=t;
+    const ok=Store.put('cp',id,'set',{matchId:m.id,runId:run.id,classId:run.classId,leg,point:c.n,t,by:Me.uid(),name:Me.name(),at:Date.now()});
+    if(ok&&navigator.vibrate) try{navigator.vibrate(35);}catch(e){}
+    return ok;
+  },
+  undo(id){return Store.put('cp',id,'del',null);}
+};
+
+/* ---------- 지점 버튼 (체육회 지점 요원 휴대폰) ---------- */
+function CpButton({m,run,point,now}){
+  const c=Store.doc('classes',run.classId),s=runState(run),st=CFG.settings();
+  const seg=cpSeg(point),leg=s.cur;
+  const id=leg>=0?cpDocId(run.id,leg,point.n):null;
+  const mine=leg>=0?cpTapOf(run,leg,point.n):null; // 초기화 전 기록은 없는 것으로
+  const pid=leg>=0?((legOf(run,leg)||{}).playerId||(run.order||[])[leg]):null;
+  const p=pid?playerOf(c,pid):null;
+  const started=leg>=0&&run.startedAt!=null&&s.phase!=='ready';
+  const atRange=s.phase==='shoot'||s.phase==='run2';
+  const unused=seg==='run2'&&st.returnRun===false;
+  const turn=started&&!mine&&!unused&&!(seg==='run1'&&atRange)?cpTurn(run,leg,point,s.phase):null;
+  const active=!!turn&&turn.st==='open';
+  const waiting=!!turn&&turn.st==='wait';
+  const [hit,setHit]=useState(0);
+  // 앞 지점 요원이 못 눌렀을 때: 길게(0.8초) 누르면 통과로 기록한다
+  const [hold,setHold]=useState(false);
+  const holdT=useRef(null);
+  useEffect(()=>()=>clearTimeout(holdT.current),[]);
+  let state='';
+  if(leg<0) state='완주';
+  else if(!started) state='출발 대기';
+  else if(mine) state='통과 '+fmtCs(toCs(Math.max(0,mine.t-run.startedAt)*(run.scale||1),st.rounding));
+  else if(unused) state='사격 뒤 달리기 없음';
+  else if(seg==='run1'&&atRange) state=PHASE_KO[s.phase]+' · 이미 지나감';
+  else if(turn&&turn.st==='passed') state=turn.by.n+'번 지점을 이미 지나감';
+  else if(waiting) state=turn.on.n+'번 지점 통과 대기';
+  else state=PHASE_KO[s.phase]||'';
+  const canUndo=mine&&mine.by===Me.uid()&&now-mine.t<10000;
+  const go=()=>{if(CpAct.tap(m,run,leg,point))setHit(Date.now());};
+  const press=()=>{if(active)go();};
+  const down=e=>{
+    if(!waiting) return;
+    clearTimeout(holdT.current);setHold(true);
+    holdT.current=setTimeout(()=>{setHold(false);go();},800);
+  };
+  const up=()=>{if(holdT.current){clearTimeout(holdT.current);holdT.current=null;}setHold(false);};
+  return html`<div class=${'cpb'+(active?' on':'')+(waiting?' wait':'')+(hold?' holding':'')+(mine?' done':'')+(Date.now()-hit<500?' hit':'')} style=${vestStyle(run.lane)}>
+    <button type="button" class="cpb-main" id=${'cp-btn-'+run.lane} disabled=${!active&&!waiting} onClick=${press}
+      onPointerDown=${down} onPointerUp=${up} onPointerLeave=${up} onPointerCancel=${up} onContextMenu=${e=>{if(waiting)e.preventDefault();}}
+      aria-label=${className(c)+' '+(active?'통과':state)}>
+      <span class="cpb-lane">${run.lane}사로</span>
+      <${Logo} cls=${c} className="cpb-logo"/>
+      <b class="cpb-name">${className(c)}</b>
+      <span class="cpb-runner">${leg>=0?(leg+1)+'번 '+(p?p.name:''):'모든 주자 완주'}</span>
+      <span class="cpb-state">${active?'통과!':mine?html`✓ ${state}`:state}</span>
+      ${waiting?html`<small class="cpb-hint">${hold?'계속 누르고 있으세요…':'급하면 길게 누르기'}</small>`:null}
+    </button>
+    ${canUndo?html`<button type="button" class="cpb-undo" onClick=${()=>CpAct.undo(id)}>취소 <small>${Math.ceil((10000-(now-mine.t))/1000)}초</small></button>`:null}
+  </div>`;
+}
+function CpPicker({list,cur,onPick,mineUid}){
+  return html`<div class="cp-pick">${list.map(c=>html`<button key=${c.n} type="button" class=${'cp-pt'+(cur===c.n?' on':'')} id=${'cp-pt-'+c.n} onClick=${()=>onPick(c.n)}>
+    <b>${c.n}</b><span>${cpMeters(c)}m</span><small>${c.name&&c.uid!==mineUid?c.name:cpSeg(c)==='run1'?'1구간':'2구간'}</small>
+  </button>`)}</div>`;
+}
+function CpPage(){
+  useStore();
+  const now=useNow(250);
+  const list=cpList(),uid=Me.uid(),edit=Store.canWrite();
+  const assigned=list.find(c=>c.uid&&c.uid===uid)||null;
+  const [pick,setPick]=useLocal('cp.point',null);
+  const [choosing,setChoosing]=useState(false);
+  const point=(!edit||!choosing)&&assigned?assigned:list.find(c=>c.n===pick)||null;
+  const lives=scopedMatches().filter(m=>m.status==='live');
+  const [mSel,setMSel]=useLocal('cp.match',null);
+  const m=lives.find(x=>x.id===mSel)||lives[0]||null;
+  const awakeRef=useRef(null);
+  const awake=useKeepAwake(true,awakeRef);
+  useEffect(()=>{Live.setRole('tv');return()=>{Live.setRole('admin');SD.setPresence({cpPoint:null});};},[]);
+  useEffect(()=>{SD.setPresence({cpPoint:point&&!choosing?point.n:null});},[point&&point.n,choosing]);
+  const synced=Live._samples.length>0;
+  const keep=html`<video class="keepawake" ref=${awakeRef} loop playsInline preload="auto" aria-hidden="true" tabIndex="-1"><source src="media/keepawake.webm" type="video/webm"/><source src="media/keepawake.mp4" type="video/mp4"/></video>`;
+  if(!list.length) return html`<${Panel}><div class="empty" style="padding:40px 16px"><strong>코스 지점이 없습니다</strong><span>선생님이 「코스 지점 · 카메라」에서 지점 수를 정하면 나타납니다.</span></div><//>`;
+  if(!point||choosing) return html`<div class="cp-page">${keep}
+    <${Panel} title="내 지점 고르기" kicker="Checkpoint">
+      <p class="muted small" style="margin:0 0 10px">내가 서 있는 코스 지점 번호를 누르세요. ${assigned&&!edit?'':'선생님이 미리 배정하면 자동으로 정해집니다.'}</p>
+      <${CpPicker} list=${list} cur=${point&&point.n} mineUid=${uid} onPick=${n=>{setPick(n);setChoosing(false);}}/>
+    <//>
+  </div>`;
+  const runs=m?runsOfMatch(m):[];
+  const seg=cpSeg(point);
+  const pend=Store.pendingCount;
+  // 이 지점 통과 순서: 가장 최근 주자 차례(같은 번호 주자)만, 먼저 지나간 순서대로
+  const tapsAll=m?Store.list('cp').filter(x=>x.matchId===m.id&&x.point===point.n&&cpValid(x,Store.doc('runs',x.runId))):[];
+  const lastLeg=tapsAll.reduce((a,x)=>Math.max(a,x.leg),-1);
+  const taps=tapsAll.filter(x=>x.leg===lastLeg).sort((a,b)=>a.t-b.t);
+  return html`<div class="cp-page">${keep}
+    <header class="cp-head">
+      <div class="cp-no"><small>지점</small><b>${point.n}</b></div>
+      <div class="cp-where"><b>${CP_SEG_KO[seg]}</b><span>출발에서 약 ${cpMeters(point)}m${point.name?' · '+point.name:''}</span></div>
+      ${!assigned||edit?html`<button type="button" class="btn btn-sm btn-ghost" id="cp-change" onClick=${()=>setChoosing(true)}>지점 바꾸기</button>`:null}
+    </header>
+    <div class="cp-status">
+      <span class=${synced?'ok':''}>${synced?'시계 맞춤':'시계 맞추는 중'}</span>
+      <span class=${Store.offline?'bad':pend?'':'ok'}>${Store.offline?'연결 끊김 · 연결되면 보냄':pend?'보내는 중 '+pend:'저장됨'}</span>
+      <span class=${awake?'ok':''}>${awake?'화면 유지':'화면을 한 번 눌러 주세요'}</span>
+    </div>
+    ${!m?html`<${Panel}><div class="empty" style="padding:36px 16px"><strong>진행 중인 경기가 없습니다</strong><span>기록원이 경기를 시작하면 이 화면에 조끼 색 버튼이 자동으로 나타납니다.</span></div><//>`:html`
+      ${lives.length>1?html`<div class="seg cp-mseg" role="group">${lives.map(x=>html`<button key=${x.id} type="button" aria-pressed=${String(x.id===m.id)} onClick=${()=>setMSel(x.id)}>${x.title}</button>`)}</div>`:null}
+      <div class="cp-match"><b>${m.title}</b><span>${seg==='run2'&&CFG.settings().returnRun===false?'이 경기는 사격 뒤 달리기가 없어 이 지점은 쓰지 않습니다':'앞 지점에서 눌리면 버튼이 켜집니다. 선수가 내 앞을 지나는 순간 그 조끼 색 버튼을 누르세요'}</span></div>
+      <div class=${'cp-grid n'+runs.length}>${runs.map(run=>html`<${CpButton} key=${run.id} m=${m} run=${run} point=${point} now=${now}/>`)}</div>
+      ${taps.length?html`<${Panel} title="이 지점 통과 순서" kicker=${(lastLeg+1)+'번 주자 차례 · '+taps.length+'/'+runs.length}>
+        <ol class="cp-log">${taps.map((x,i)=>{const run=Store.doc('runs',x.runId),c=Store.doc('classes',x.classId);
+          return html`<li key=${x.runId+x.leg}><em>${i+1}</em><i style=${run?vestStyle(run.lane):''}></i><b>${className(c)}</b><${Tm} v=${run&&run.startedAt!=null?fmtCs(toCs(Math.max(0,x.t-run.startedAt)*(run.scale||1),CFG.settings().rounding)):''}/></li>`;})}</ol>
+      <//>`:null}
+    `}
+    <p class="cp-help">잘못 눌렀으면 10초 안에 「취소」를 누르세요. 화면이 꺼지지 않게 켜 두고, 휴대폰은 세로로 들고 있어도 됩니다.</p>
+  </div>`;
+}
+
+/* ---------- 코스 지점 · 카메라 설정 (선생님) ---------- */
+function CpMarks({geo,k=1,dragN=null,tmp={},onDown,dim=false}){
+  const list=cpList().map(c=>tmp[c.n]!=null?{...c,p:tmp[c.n]}:c);
+  return html`<g class=${'cpm-layer'+(dim?' dim':'')}>${list.map(c=>{const a=geo.at(c.p);
+    return html`<g key=${c.n} class=${'cpm'+(dragN===c.n?' drag':'')+(onDown?' edit':'')} data-cp=${c.n}
+      transform=${'translate('+a.x.toFixed(1)+','+a.y.toFixed(1)+') scale('+k+')'} onPointerDown=${onDown?e=>onDown(e,c.n):undefined}>
+      <circle class="cpm-bg" r="15"></circle>
+      <text y="6" text-anchor="middle">${c.n}</text>
+    </g>`;})}</g>`;
+}
+/** 카메라 표시(C1, C2 …): 코스 선 바깥쪽으로 조금 띄워 지점 번호와 겹치지 않게 그린다. */
+function CamMarks({geo,k=1,on=null,live=null,dragN=null,tmp={},onDown,dim=false}){
+  const list=camList().map(c=>tmp[c.n]!=null?{...c,p:tmp[c.n]}:c);
+  return html`<g class=${'camm-layer'+(dim?' dim':'')}>${list.map(c=>{
+    const a=geo.at(c.p);let nx=-Math.sin(a.a),ny=Math.cos(a.a);
+    if(nx*(a.x-(geo.cx||0))+ny*(a.y-(geo.cy||0))<0){nx=-nx;ny=-ny;}
+    const d=30*k,x=a.x+nx*d,y=a.y+ny*d;
+    return html`<g key=${c.n} class=${'camm'+(on===c.n?' on':'')+(live&&live.has(c.n)?' live':'')+(dragN===c.n?' drag':'')+(onDown?' edit':'')} data-cam=${c.n} onPointerDown=${onDown?e=>onDown(e,c.n):undefined}>
+      <line class="camm-link" x1=${a.x.toFixed(1)} y1=${a.y.toFixed(1)} x2=${x.toFixed(1)} y2=${y.toFixed(1)}></line>
+      <circle class="camm-dot" cx=${a.x.toFixed(1)} cy=${a.y.toFixed(1)} r=${(4*k).toFixed(1)}></circle>
+      <g transform=${'translate('+x.toFixed(1)+','+y.toFixed(1)+') scale('+k+')'}>
+        <rect class="camm-bg" x="-20" y="-14" width="40" height="28" rx="8"></rect>
+        <text y="5.5" text-anchor="middle">C${c.n}</text>
+      </g>
+    </g>`;})}</g>`;
+}
+/** 코스 그림 위에서 번호를 끌어 위치를 정한다. mode='cp'(지점) 또는 'cam'(카메라). 다른 쪽은 흐리게 보여 준다. */
+function CourseDragMap({geo,ra,mode,onSave}){
+  const course=CFG.course(),st=CFG.settings();
+  const svgRef=useRef(null);
+  const [dragN,setDragN]=useState(null);
+  const [tmp,setTmp]=useState({});
+  const toSvg=e=>{const svg=svgRef.current;if(!svg)return null;const pt=svg.createSVGPoint();pt.x=e.clientX;pt.y=e.clientY;return pt.matrixTransform(svg.getScreenCTM().inverse());};
+  const onDown=(e,n)=>{e.preventDefault();e.stopPropagation();setDragN(n);try{svgRef.current.setPointerCapture(e.pointerId);}catch(x){}};
+  const pOf=e=>{
+    const q=toSvg(e);if(!q)return null;
+    let p=clamp(geo.nearest(q.x,q.y),.005,.995);
+    if(mode==='cp'&&Math.abs(p-ra)<.015)p=ra+(p<ra?-.015:.015); // 지점은 사격장 바로 앞뒤에 두지 않는다(카메라는 사격장도 됨)
+    return p;
+  };
+  const onMove=e=>{if(dragN==null)return;const p=pOf(e);if(p!=null)setTmp({[dragN]:p});};
+  const onUp=()=>{if(dragN==null)return;const p=tmp[dragN];if(p!=null)onSave(dragN,p);setDragN(null);setTimeout(()=>setTmp({}),400);};
+  const k=Math.max(.7,course.markScale);
+  return html`<div class=${'pts-map pts-map-'+mode} onPointerMove=${onMove} onPointerUp=${onUp} onPointerCancel=${onUp}>
+    <${CourseSvg} svgRef=${svgRef} geo=${geo} rangeAt=${ra} rangeAngle=${course.rangeAngle} laneCount=${st.laneCount} bgId=${course.bgId} bgDim=${course.bgDim} preset=${course.bgPreset} k=${course.markScale} rs=${course.rangeScale} off=${course.rangeOffset}>
+      ${mode==='cp'
+        ?html`<${CamMarks} geo=${geo} k=${k} dim/><${CpMarks} geo=${geo} k=${k} dragN=${dragN} tmp=${tmp} onDown=${onDown}/>`
+        :html`<${CpMarks} geo=${geo} k=${k} dim/><${CamMarks} geo=${geo} k=${k} dragN=${dragN} tmp=${tmp} onDown=${onDown}/>`}
+    <//>
+  </div>`;
+}
+const camWhere=c=>Math.abs(c.p-courseRangeAt())<.02?'사격장':cpSeg(c)==='run1'?'1구간':'2구간';
+function CamCard({c,live}){
+  const [prev,setPrev]=useState(false);
+  const url=camPushUrl(c.n);
+  return html`<div class=${'camc'+(live?' live':'')}>
+    <div class="camc-head"><b>CAM ${c.n}</b><span>약 ${cpMeters(c)}m · ${camWhere(c)}</span>${live?html`<span class="chip ok">송출 중</span>`:null}</div>
+    <div class="camc-body"><${Qr} text=${url} size=${132}/>
+      <div class="camc-side"><${CopyField} value=${url} id=${'cam-link-'+c.n}/>
+        <button type="button" class="btn btn-sm" onClick=${()=>setPrev(!prev)}>${prev?'미리보기 닫기':'TV에서 보이는 화면 미리보기'}</button></div></div>
+    ${prev?html`<div class="camc-prev"><iframe src=${camViewUrl(c.n)} allow="autoplay; fullscreen" title=${'CAM '+c.n+' 미리보기'}></iframe></div>`:null}
+  </div>`;
+}
+function PointsPage(){
+  useStore();
+  SD.useStore();
+  const cfg=CFG.cp(),list=cpList(),course=CFG.course();
+  const geoKey=JSON.stringify(course.points);
+  const geo=useMemo(()=>buildCourse(course.points),[geoKey]);
+  const ra=courseRangeAt();
+  const [users,setUsers]=useState([]);
+  useEffect(()=>{
+    const db=SD.S.db;
+    if(!db||!window.SD_LASER_ONLY) return;
+    try{return db.collection('users').onSnapshot(s=>setUsers(s.docs.map(d=>({id:d.id,...d.data()})).filter(u=>u.role==='staff')),()=>{});}catch(e){}
+  },[]);
+  const online=new Set((SD.S.peers||[]).map(p=>p.by).filter(Boolean));
+  const clean=pts=>pts.map(({n,p,uid,name})=>({n,p:p==null?null:+(+p).toFixed(4),uid:uid||null,name:name||''}));
+  const saveAll=(patch,msg)=>{if(Store.merge('config','cp',patch)&&msg)ActLog.add(msg);};
+  const all=()=>{ // 저장된 전체(개수보다 많은 칸 포함)
+    const saved=(Store.doc('config','cp')||{}).points;
+    const byN={};(Array.isArray(saved)?saved:[]).forEach(x=>{if(x&&x.n)byN[x.n]=x;});
+    cfg.points.forEach(x=>{byN[x.n]={...(byN[x.n]||{}),...x};});
+    return Object.values(byN).sort((a,b)=>a.n-b.n);
+  };
+  const setPoint=(n,patch)=>saveAll({points:clean(all().map(x=>x.n===n?{...x,...patch}:x))});
+  const setCount=v=>saveAll({count:clamp(v,0,24)},'코스 지점 수 '+clamp(v,0,24)+'개');
+  const spread=()=>saveAll({points:clean(all().map(x=>({...x,p:null})))},'코스 지점 고르게 다시 배치');
+  // 카메라: 지점과 따로. 한 대를 옮기면 나머지도 지금 자리 그대로 저장해 둔다(개수를 바꿔도 안 움직이게)
+  const setCam=(n,p)=>saveAll({cams:camList().map(c=>({n:c.n,p:+(c.n===n?p:c.p).toFixed(4),name:c.name||''}))});
+  const setCamCount=v=>saveAll({camCount:clamp(v,0,12)},'카메라 수 '+clamp(v,0,12)+'대');
+  const camSpread=()=>saveAll({cams:[]},'카메라 고르게 다시 배치');
+  const assign=(c,v)=>{
+    if(v==='')setPoint(c.n,{uid:null,name:''});
+    else if(v==='__type'){const nm=prompt(c.n+'번 지점 요원 이름','');if(nm!=null)setPoint(c.n,{uid:null,name:nm.trim().slice(0,30)});}
+    else{const u=users.find(x=>x.id===v);setPoint(c.n,{uid:v,name:(u&&u.name)||''});}
+  };
+  const newRoom=async()=>{
+    if(cfg.room&&!await askConfirm({title:'카메라 링크를 새로 만들까요?',body:'지금 기자단 휴대폰에 열려 있는 링크는 더 이상 TV로 보이지 않습니다. 새 QR을 다시 찍어야 합니다.',ok:'새로 만들기',danger:true})) return;
+    const r='sd'+Math.random().toString(36).slice(2,8);
+    saveAll({room:r,camOn:true},'카메라 링크 새로 만들기');
+  };
+  const cams=camList();
+  const liveNow=liveCams();
+  const site=!!window.SD_LASER_ONLY;
+  return html`<div class="pts">
+    <${Panel} title="코스 지점 (지점 버튼)" kicker=${'지점 '+cfg.count+'개 · 코스 약 '+cfg.len+'m'} right=${html`
+      <div class="pts-ctl">
+        <span class="pts-step"><button class="btn btn-sm" id="pts-minus" onClick=${()=>setCount(cfg.count-1)} disabled=${cfg.count<=0}>−</button><b id="pts-count">${cfg.count}</b><button class="btn btn-sm" id="pts-plus" onClick=${()=>setCount(cfg.count+1)} disabled=${cfg.count>=24}>+</button></span>
+        <label class="pts-len">코스 길이 <input class="input" type="number" min="50" max="5000" step="10" value=${cfg.len} onChange=${e=>saveAll({len:clamp(+e.target.value||350,50,5000)})}/> m</label>
+        <button class="btn btn-sm" onClick=${spread}>고르게 다시 배치</button>
+      </div>`}>
+      <p class="muted small" style="margin:0 0 10px">동그라미 번호(①②…)를 끌어 지점 요원이 서는 자리로 옮기세요. 사격장 바로 앞뒤에는 놓을 수 없어요. ${site?'흐린 C 표시는 카메라 자리입니다(아래 「카메라 중계」에서 따로 옮김).':''}</p>
+      <${CourseDragMap} geo=${geo} ra=${ra} mode="cp" onSave=${(n,p)=>setPoint(n,{p})}/>
+    <//>
+    <${Panel} title="지점 요원 배정" kicker="체육회">
+      <p class="muted small" style="margin:0 0 10px">체육회 학생이 코드로 들어오면 목록에 나타납니다. 배정하면 그 학생 휴대폰의 「지점 버튼」이 바로 그 지점으로 열립니다. 배정하지 않으면 학생이 직접 지점을 고릅니다.</p>
+      <div class="tbl-wrap"><table class="tbl pts-tbl">
+        <thead><tr><th>지점</th><th>위치</th><th>구간</th><th>요원</th></tr></thead>
+        <tbody>${list.map(c=>html`<tr key=${c.n}>
+          <td><b class="pts-no">${c.n}</b></td>
+          <td class="num">약 ${cpMeters(c)}m</td>
+          <td>${cpSeg(c)==='run1'?'1구간':'2구간'}</td>
+          <td><div class="pts-who">
+            <select class="select" id=${'pts-who-'+c.n} value=${c.uid||(c.name?'__name':'')} onChange=${e=>assign(c,e.target.value)}>
+              <option value="">배정 안 함</option>
+              ${users.map(u=>html`<option value=${u.id}>${u.name||'이름 없음'}${online.has(u.id)?' · 접속 중':''}</option>`)}
+              ${c.name&&!c.uid?html`<option value="__name">${c.name} (이름만)</option>`:null}
+              <option value="__type">이름만 적기…</option>
+            </select>
+            ${c.uid?html`<i class=${'pts-dot'+(online.has(c.uid)?' on':'')} title=${online.has(c.uid)?'접속 중':'접속 안 함'}></i>`:null}
+          </div></td>
+        </tr>`)}</tbody>
+      </table></div>
+    <//>
+    <${Panel} title="카메라 중계" kicker=${site?'CAM '+cfg.camCount+'대 · 지점과 따로':'스포츠기자단 휴대폰 → TV'} right=${site?html`
+      <label class="check-line"><input id="cam-on" type="checkbox" checked=${cfg.camOn} onChange=${e=>saveAll({camOn:e.target.checked})}/> 사용</label>
+      <button class="btn btn-sm" id="cam-room" onClick=${newRoom}>${cfg.room?'링크 새로 만들기':'카메라 링크 만들기'}</button>`:null}>
+      ${!site?html`<p class="muted">카메라 중계는 대회 사이트(<a href=${LR_SITE} target="_blank" rel="noopener">${LR_SITE.replace('https://','')}</a>)의 「코스 지점 · 카메라」에서 만들고, 그 사이트의 TV 화면에서 봅니다.</p>`:html`
+        <div class="pts-ctl cam-set">
+          <span class="pts-lab">카메라 수</span>
+          <span class="pts-step"><button class="btn btn-sm" id="cam-minus" onClick=${()=>setCamCount(cfg.camCount-1)} disabled=${cfg.camCount<=0}>−</button><b id="cam-count">${cfg.camCount}</b><button class="btn btn-sm" id="cam-plus" onClick=${()=>setCamCount(cfg.camCount+1)} disabled=${cfg.camCount>=12}>+</button></span>
+          <button class="btn btn-sm" id="cam-spread" onClick=${camSpread}>고르게 다시 배치</button>
+          <label class="pts-lab">화질 <select class="select" id="cam-q" value=${cfg.camQ} onChange=${e=>saveAll({camQ:e.target.value},'카메라 화질 '+CAM_Q[e.target.value].label)}>
+            ${Object.entries(CAM_Q).map(([k,v])=>html`<option value=${k}>${v.label} (${v.sub})</option>`)}
+          </select></label>
+        </div>
+        <p class="muted small" style="margin:6px 0 10px">빨간 <b>C1, C2 …</b>를 끌어 카메라가 서는 자리로 옮기세요(사격장도 됩니다). 지점 번호와는 따로 정해집니다. 화질을 바꾸면 켜져 있던 휴대폰 카메라가 잠깐 다시 연결됩니다.</p>
+        <${CourseDragMap} geo=${geo} ra=${ra} mode="cam" onSave=${setCam}/>
+        ${!cfg.room?html`<p class="muted" style="margin-top:12px">「카메라 링크 만들기」를 누르면 CAM마다 QR이 생깁니다.</p>`
+        :!cams.length?html`<p class="muted" style="margin-top:12px">카메라 수를 1대 이상으로 정하세요.</p>`
+        :html`
+          <ol class="cam-how">
+            <li><b>기자단 · 체육회 학생</b>: 사이트에 체육회 코드로 들어와 메뉴 <b>「CAM 켜기」</b> → 맡은 <b>CAM 번호</b> 누르기 → 카메라 <b>허용</b> (뒷면 카메라로 바로 켜집니다)</li>
+            <li>휴대폰을 <b>가로</b>로 들고 그 화면을 켜 둔다. 다른 앱으로 가면 송출이 멈춥니다</li>
+            <li><b>TV</b>는 켜진 CAM을 모두 미리 연결해 둡니다. 기본은 <b>「자동」</b>(선두 학급이 다음에 지나갈 카메라). 직접 고르려면 TV 화면 아래 <b>CAM</b> 버튼(숫자 키 1~${Math.min(9,cams.length)}, 0은 끄기)</li>
+            <li>로그인 없이 쓰려면 아래 QR을 찍어도 됩니다 (이 경우 TV 「자동」은 그 카메라를 모릅니다)</li>
+          </ol>
+          <div class="cam-grid">${cams.map(c=>html`<${CamCard} key=${c.n} c=${c} live=${liveNow.has(c.n)}/>`)}</div>
+          <p class="muted small">카메라 영상은 VDO.Ninja(무료 공개 서비스)로 휴대폰에서 TV로 바로 전달됩니다. 학교 와이파이에 따라 끊길 수 있어, 경기 전에 꼭 한 번 미리 연결해 보세요.</p>`}
+      `}
+    <//>
+  </div>`;
+}
+/* ---------- TV 카메라 ----------
+   예전: 고를 때마다 · TV 화면이 바뀔 때마다 VDO.Ninja를 새로 연결해서 5~10초 걸렸다.
+   지금: 켜진 CAM은 모두 미리 연결해 둔다(안 보이는 CAM은 낮은 비트레이트). 고르면 바로 보이고, 보이는 CAM만 고화질로 올린다.
+         영상 칸(.ltv-cam-slot)은 화면마다 바뀌지만, 영상 자체(CamDeck)는 TV 화면 맨 위에 계속 살아 있고 그 칸 위에 겹쳐 보인다. */
+const CAM_LO=300;   // 미리 연결만 해 둔(안 보이는) CAM의 비트레이트(kbps)
+const CAM_KEEP=8;   // TV 한 대가 미리 연결해 두는 최대 CAM 수
+const CAM_ORIGIN='https://vdo.ninja';
+const CamWarm={seen:{}}; // CAM 번호 → 마지막으로 「송출 중」이던 시각. 잠깐 끊겨도 90초는 연결을 유지한다.
+function camWant(show){
+  const now=Date.now(),live=liveCams(),cams=camPoints();
+  cams.forEach(c=>{if(live.has(c.n))CamWarm.seen[c.n]=now;});
+  const want=show?[show]:[];
+  cams.forEach(c=>{if(c.n!==show&&now-(CamWarm.seen[c.n]||0)<90000)want.push(c.n);});
+  return want.slice(0,CAM_KEEP);
+}
+/** VDO.Ninja iframe API로 받는 영상의 비트레이트 조절 */
+const camSend=(f,msg)=>{try{if(f&&f.contentWindow)f.contentWindow.postMessage(msg,CAM_ORIGIN);}catch(e){}};
+function CamDeck({show,want}){
+  const box=useRef(null),frames=useRef({}),born=useRef({}),order=useRef([]),showRef=useRef(show),timers=useRef([]);
+  showRef.current=show;
+  const now=Date.now();
+  want.forEach(n=>{if(!order.current.includes(n))order.current.push(n);if(!born.current[n])born.current[n]=now;});
+  Object.keys(born.current).forEach(k=>{if(!want.includes(+k))delete born.current[k];});
+  const rate=n=>n===showRef.current?camQ().kbps:CAM_LO;
+  const apply=n=>camSend(frames.current[n],{bitrate:rate(n)});
+  const applyAll=()=>Object.keys(frames.current).forEach(k=>apply(+k));
+  // 새로 연결된 iframe: 연결이 잡힐 때까지 몇 번 더 알려 준다
+  const onLoad=n=>{[1500,4000,8000,15000,30000].forEach(ms=>timers.current.push(setTimeout(()=>apply(n),ms)));};
+  useEffect(()=>{
+    applyAll();
+    if(show){camSend(frames.current[show],{keyframe:true});timers.current.push(setTimeout(()=>applyAll(),1200));}
+  },[show]);
+  useEffect(()=>{
+    // VDO.Ninja가 「연결됨」을 알려 오면 그 영상의 비트레이트를 다시 맞춘다
+    const onMsg=e=>{
+      if(e.origin!==CAM_ORIGIN) return;
+      const n=Object.keys(frames.current).find(k=>frames.current[k]&&frames.current[k].contentWindow===e.source);
+      if(n!=null) timers.current.push(setTimeout(()=>apply(+n),300));
+    };
+    window.addEventListener('message',onMsg);
+    const iv=setInterval(applyAll,10000);
+    return()=>{window.removeEventListener('message',onMsg);clearInterval(iv);timers.current.forEach(clearTimeout);};
+  },[]);
+  // 영상 칸 위치 따라가기 (화면 전환 애니메이션 중에도)
+  useEffect(()=>{
+    let raf=0,last='';
+    const tick=()=>{
+      raf=requestAnimationFrame(tick);
+      const el=box.current;if(!el)return;
+      const root=el.parentElement,base=el.offsetParent||root,slot=root&&root.querySelector('.ltv-cam-slot');
+      let css;
+      if(slot&&showRef.current&&base){
+        const B=base.getBoundingClientRect(),S=slot.getBoundingClientRect(),k=(B.width/(base.offsetWidth||B.width))||1;
+        css='left:'+((S.left-B.left)/k-base.clientLeft).toFixed(1)+'px;top:'+((S.top-B.top)/k-base.clientTop).toFixed(1)+'px;width:'+(S.width/k).toFixed(1)+'px;height:'+(S.height/k).toFixed(1)+'px;opacity:1';
+      }else css=last?last.replace('opacity:1','opacity:0'):'left:0px;top:0px;width:480px;height:270px;opacity:0';
+      if(css!==last){el.style.cssText=css;last=css;}
+    };
+    tick();
+    return()=>cancelAnimationFrame(raf);
+  },[]);
+  const c=show?camList().find(x=>x.n===show):null;
+  const fresh=show&&born.current[show]&&now-born.current[show]<4000;
+  return html`<div class="ltv-camdeck" ref=${box} aria-hidden=${show?'false':'true'}>
+    ${order.current.map(n=>want.includes(n)
+      ?html`<iframe key=${n} ref=${el=>{if(el)frames.current[n]=el;else delete frames.current[n];}} class=${n===show?'on':''} data-cam=${n}
+          src=${camViewUrl(n)} allow="autoplay; fullscreen" title=${'CAM '+n} onLoad=${()=>onLoad(n)}></iframe>`
+      :html`<i key=${n} class="ltv-camdeck-gap"></i>`)}
+    ${show?html`<span class="ltv-cam-tag"><i></i>CAM ${show}${c?' · 약 '+cpMeters(c)+'m':''}</span>`:null}
+    ${fresh?html`<div class="ltv-cam-wait">CAM ${show} 연결 중…</div>`:null}
+  </div>`;
+}
+/** TV 화면 아래 카메라 고르기. 이 TV 기기에만 저장된다. */
+function useTvCam(){
+  const [cam,setCam]=useLocal('tv.cam',null);
+  const [auto,setAuto]=useLocal('tv.camAuto2',true); // 기본은 자동: 켜진 카메라가 있으면 알아서 보여 준다
+  return {cam,auto,setCam:n=>{setAuto(false);setCam(n);},setAuto:v=>{setAuto(v);if(v)setCam(null);}};
+}
+function CamCtl({tc,suggest}){
+  useStore();
+  SD.useStore();
+  const cams=camPoints();
+  if(!cams.length) return null;
+  const live=liveCams();
+  return html`<span class="cam-ctl" role="group" aria-label="카메라">
+    <button id="cam-off" aria-pressed=${String(!tc.cam&&!tc.auto)} onClick=${()=>tc.setCam(null)}>CAM 끔</button>
+    ${cams.map((c,i)=>html`<button key=${c.n} id=${'cam-'+c.n} aria-pressed=${String(!tc.auto&&tc.cam===c.n)} class=${(suggest===c.n?'sug ':'')+(live.has(c.n)?'live':'')} title=${(i<9?'숫자 '+(i+1)+' · ':'')+'약 '+cpMeters(c)+'m'+(live.has(c.n)?' · 송출 중':' · 꺼짐')} onClick=${()=>tc.setCam(c.n)}><i></i>CAM ${c.n}</button>`)}
+    <button id="cam-auto" aria-pressed=${String(!!tc.auto)} onClick=${()=>tc.setAuto(!tc.auto)}>자동${live.size?' · '+live.size+'대':''}</button>
+  </span>`;
+}
+/* ---------- CAM 켜기: 기자단 · 체육회 학생 휴대폰 → TV ---------- */
+function CamPage(){
+  useStore();
+  SD.useStore();
+  const cfg=CFG.cp();
+  const cams=camPoints();
+  const [on,setOn]=useState(null);
+  const [last,setLast]=useLocal('cam.pick',null);
+  const awakeRef=useRef(null);
+  const awake=useKeepAwake(!!on,awakeRef);
+  useEffect(()=>{SD.setPresence({camLive:on||null});},[on]);
+  useEffect(()=>()=>SD.setPresence({camLive:null}),[]);
+  const live=liveCams();
+  const keep=html`<video class="keepawake" ref=${awakeRef} loop playsInline preload="auto" aria-hidden="true" tabIndex="-1"><source src="media/keepawake.webm" type="video/webm"/><source src="media/keepawake.mp4" type="video/mp4"/></video>`;
+  if(!cams.length) return html`<${Panel}><div class="empty" style="padding:40px 16px"><strong>카메라 중계가 아직 준비되지 않았습니다</strong><span>선생님이 「코스 지점 · 카메라」에서 카메라 중계를 켜고 「카메라 링크 만들기」를 누르면 여기에 CAM 버튼이 나타납니다.</span></div><//>`;
+  const c=on?cams.find(x=>x.n===on):null;
+  if(c) return html`<div class="camp">${keep}
+    <header class="camp-head"><span class="camp-live"><i></i>CAM ${c.n} 송출 중</span><span class="camp-where">약 ${cpMeters(c)}m · ${camWhere(c)}</span>
+      <button type="button" class="btn btn-sm" id="cam-stop" onClick=${()=>setOn(null)}>끄기</button></header>
+    <div class="camp-frame"><iframe src=${camPushUrl(c.n)} allow="camera; microphone; autoplay; fullscreen; display-capture" title=${'CAM '+c.n+' 송출'}></iframe></div>
+    <ul class="camp-tips">
+      <li>카메라 · 마이크를 허용하라는 창이 뜨면 <b>허용</b>을 누르세요.</li>
+      <li>휴대폰을 <b>가로</b>로 들고, 선수가 지나가는 길을 비추세요. 이 화면을 끄거나 다른 앱으로 가면 송출이 멈춰요.</li>
+      <li>${awake?'화면 꺼짐 방지 켜짐':'화면이 꺼지지 않게 한 번 눌러 주세요'} · TV는 「자동」이면 알아서 이 카메라로 바뀝니다.</li>
+    </ul>
+    <a class="camp-alt" href=${camPushUrl(c.n)} target="_blank" rel="noopener">화면이 안 나오면: 새 창으로 열기</a>
+  </div>`;
+  return html`<div class="camp">
+    <p class="muted small" style="margin:0">맡은 CAM 번호를 누르세요. 카메라가 켜지면 TV 경기 화면에 나옵니다.</p>
+    <div class="camp-grid">${cams.map(x=>html`<button key=${x.n} type="button" id=${'camon-'+x.n} class=${'camp-btn'+(last===x.n?' mine':'')+(live.has(x.n)?' live':'')} onClick=${()=>{setLast(x.n);setOn(x.n);}}>
+      <b>CAM ${x.n}</b><span>약 ${cpMeters(x)}m · ${camWhere(x)}</span>
+      <em>${live.has(x.n)?'다른 휴대폰에서 송출 중':'켜기'}</em>
+    </button>`)}</div>
+  </div>`;
+}
+
 // 대회 진행 순서: 준비(팀 · 선수 → 경기 일정) → 경기(경기 운영) → 결과 · 방송. '§'로 시작하면 메뉴의 구역 이름.
 const NAV=[
   ['home','홈','home'],
-  ['§prep','대회 준비'],['teams','팀 · 선수','users',true],['schedule','경기 일정','calendar'],
-  ['§game','경기'],['ops','경기 운영','timer',true],
+  ['§prep','대회 준비'],['teams','팀 · 선수','users',true],['schedule','경기 일정','calendar'],['points','코스 지점 · 카메라','pin',true],
+  ['§game','경기'],['ops','경기 운영','timer',true],['cp','지점 버튼','flag'],['cam','CAM 켜기','cam'],
   ['§result','결과 · 방송'],['standings','순위','trophy'],['broadcast','TV 송출','tv'],['sns','SNS','story'],
   ['§etc',''],['settings','설정','settings',true]
 ];
-const EDIT_ONLY=new Set(['ops','teams','settings','camera']);
+const EDIT_ONLY=new Set(['ops','teams','settings','camera','points']);
 // 예전 경로(경기 관리 · 기록 관리 · TOP 10 · 종합 순위)는 새 화면으로 보낸다
 const ROUTE_ALIAS={manage:'ops',records:'ops',scorers:'standings',setup:'settings',ranking:'standings',top10:'standings'};
 const Bus={nav:null};
@@ -6011,7 +6654,10 @@ const INFO={
   broadcast:{eyebrow:'TV broadcast',title:'TV 송출',desc:'학교 TV와 전자칠판에 코스 위 학급 로고와 실시간 순위, 다음 경기 안내를 보여 줍니다.'},
   teams:{eyebrow:'1 · Teams & players',title:'팀 · 선수',desc:'참가 반 → 참가자 명단 → 조 추첨 순서로 대회를 준비합니다. 풋살 명단과 따로 저장됩니다.'},
   settings:{eyebrow:'Settings',title:'설정',desc:'대회 정보, 경기 일정, 포스터, 페널티, 코스, TV 송출, 공개 범위를 관리합니다. 풋살 설정과 따로 저장됩니다.'},
-  camera:{eyebrow:'Phone camera',title:'휴대폰 촬영 화면',desc:'경기 구간을 촬영해 TV로 보냅니다.'}
+  camera:{eyebrow:'Phone camera',title:'휴대폰 촬영 화면',desc:'경기 구간을 촬영해 TV로 보냅니다.'},
+  points:{eyebrow:'Course points',title:'코스 지점 · 카메라',desc:'체육회 요원이 서는 코스 지점의 위치와 담당을 정하고, 스포츠기자단 휴대폰 카메라 링크(QR)를 만듭니다.'},
+  cam:{eyebrow:'Camera',title:'CAM 켜기',desc:'내 휴대폰 카메라를 TV 경기 화면으로 보냅니다. 맡은 CAM 번호를 누르세요.'},
+  cp:{eyebrow:'Checkpoint',title:'지점 버튼',desc:'선수가 내 지점을 지나는 순간 조끼 색 버튼을 누르면 TV 코스 위치와 순위에 바로 반영됩니다.'}
 };
 class Boundary extends Component{
   constructor(p){super(p);this.state={err:null};}
@@ -6065,6 +6711,9 @@ function Pages({route}){
   if(route==='teams') return html`<${TeamsPage}/>`;
   if(route==='settings') return html`<${SetupPage}/>`;
   if(route==='camera') return html`<${CameraPage}/>`;
+  if(route==='points') return html`<${PointsPage}/>`;
+  if(route==='cp') return html`<${CpPage}/>`;
+  if(route==='cam') return html`<${CamPage}/>`;
   return html`<${HomePage}/>`;
 }
 function RootInner({route,nav,canEdit}){
@@ -6082,6 +6731,11 @@ function RootInner({route,nav,canEdit}){
       ${canEdit?html`<${LiveLink}/><${SyncBadge}/>`:null}
       <button id="top-tv" class="btn btn-primary" onClick=${()=>navigate('tv')}>TV 화면</button>
     <//>
+    ${!window.SD_LASER_ONLY?html`<div class="banner small lr-banner" role="note">
+      <span class="chip">대회 사이트</span>
+      <span>학생 · TV가 함께 쓰는 실제 대회 기록은 GitHub 대회 사이트에 저장됩니다. 이 claude.ai 화면의 레이저런 기록은 따로 저장돼요.</span>
+      <a class="linkish lr-banner-act" href=${LR_SITE} target="_blank" rel="noopener">대회 사이트 열기</a>
+    </div>`:null}
     ${canEdit&&!Flag.open&&!window.SD_LASER_ONLY?html`<div class="banner small lr-banner" role="note">
       <span class="chip">관리자만</span>
       <span>아직 편집 권한이 있는 계정에만 보입니다. 보기 전용 계정의 종목 선택에는 “준비 중”으로 표시됩니다. 풋살이 끝나면 설정에서 전체 공개할 수 있습니다.</span>
@@ -6109,7 +6763,7 @@ window.LASER={
   attach:db=>Flag.attach(db),
   visible:canEdit=>!!canEdit||Flag.open,
   // 보기 전용 계정에는 편집 메뉴를 빼고, 아래에 메뉴가 하나도 없는 구역 이름도 뺀다
-  nav:canEdit=>{const l=NAV.filter(n=>canEdit||!n[3]);return l.filter((n,i)=>n[0][0]!=='§'||(l[i+1]&&l[i+1][0][0]!=='§')).map(n=>[n[0],n[1],n[2]]);},
+  nav:canEdit=>{const l=NAV.filter(n=>(canEdit||!n[3])&&(n[0]!=='cam'||window.SD_LASER_ONLY));return l.filter((n,i)=>n[0][0]!=='§'||(l[i+1]&&l[i+1][0][0]!=='§')).map(n=>[n[0],n[1],n[2]]);},
   routes:[...NAV.map(n=>n[0]).filter(r=>r[0]!=='§'),'camera'],
   liveCount:()=>Boot.started?liveCount():0,
   Root,

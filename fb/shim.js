@@ -171,26 +171,79 @@
     },
   };
 
+  // ---------- 설정 점검: 규칙이 게시됐는지 · 최신인지 · DB가 있는지 ----------
+  // firestore.rules 에는 'probe/v3' 문서를 읽게 해 주는 줄이 있다. 읽히면 최신 규칙이 게시된 것.
+  FBX.RULES_V = 'v3';
+  FBX.projectId = cfg.projectId || '';
+  const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(Object.assign(new Error('timeout'), { code: 'timeout' })), ms))]);
+  FBX.probe = async () => {
+    const out = { fs: 'ok', rt: 'ok', fsMsg: '', rtMsg: '', at: Date.now() };
+    const fsP = (async () => {
+      try {
+        await withTimeout(F.getDocFromServer(F.doc(fs, 'probe/' + FBX.RULES_V)), 12000);
+        // 우리 규칙은 probe/deny 를 막는다. 읽히면 '테스트 모드'처럼 모두 열린 규칙이다.
+        try { await withTimeout(F.getDocFromServer(F.doc(fs, 'probe/deny')), 8000); out.fs = 'open'; } catch (e3) { /* 막혀야 정상 */ }
+      }
+      catch (e) {
+        const c = (e && e.code) || '', m = (e && e.message) || '';
+        out.fsMsg = (c + ' ' + m).trim();
+        if (c === 'permission-denied') {
+          // 옛 규칙에서도 관리자 자리(meta/owner)는 읽힌다 → 읽히면 '옛 규칙', 안 읽히면 '규칙 없음(모두 거부)'
+          try { await withTimeout(F.getDocFromServer(F.doc(fs, 'meta/owner')), 8000); out.fs = 'old'; } catch (e2) { out.fs = e2 && e2.code === 'permission-denied' ? 'none' : 'error'; }
+        } else if (c === 'not-found' || /does not exist|NOT_FOUND/i.test(m)) out.fs = 'nodb';
+        else if (c === 'unavailable' || c === 'timeout' || /offline/i.test(m)) out.fs = 'offline';
+        else out.fs = 'error';
+      }
+    })();
+    const rtP = (async () => {
+      if (!rt) { out.rt = 'nourl'; return; }
+      try {
+        await withTimeout(F.rtGet(F.ref(rt, 'probe/' + FBX.RULES_V)), 7000);
+        try { await withTimeout(F.rtGet(F.ref(rt, 'probe/deny')), 5000); out.rt = 'open'; } catch (e3) { /* 막혀야 정상 */ }
+      }
+      catch (e) {
+        const c = (e && e.code) || '', m = (e && e.message) || '';
+        out.rtMsg = (c + ' ' + m).trim();
+        out.rt = /permission[_ ]denied/i.test(c + ' ' + m) ? 'rules' : c === 'timeout' ? 'timeout' : 'error';
+      }
+    })();
+    await Promise.all([fsP, rtP]);
+    return out;
+  };
+  // 설정을 막는 문제인가? (규칙 없음 · 옛 규칙 · DB 없음 · 실시간 DB 규칙)
+  FBX.blocking = p => !!p && (p.fs === 'none' || p.fs === 'old' || p.fs === 'nodb' || p.fs === 'open' || p.rt === 'rules' || p.rt === 'open');
+
   // ---------- 로그인 · 역할 ----------
-  let roleUnsub = null, ownerUnsub = null;
+  let roleUnsub = null, ownerUnsub = null, watchSeq = 0;
   function watchMember(u) {
+    const seq = ++watchSeq;
     if (roleUnsub) { roleUnsub(); roleUnsub = null; }
     if (ownerUnsub) { ownerUnsub(); ownerUnsub = null; }
-    if (!u) { setState({ phase: 'signedOut', user: null, role: null, name: '' }); return; }
+    if (!u) { setState({ phase: 'signedOut', user: null, role: null, name: '', setup: null }); return; }
     // 로그인 화면에 있던 중이면(코드 입력 등) 화면을 지우지 않고 사용자만 바꾼다
-    setState(FBX.state.phase === 'signedOut' || FBX.state.phase === 'noRole' ? { user: u } : { phase: 'loading', user: u });
+    setState(FBX.state.phase === 'signedOut' || FBX.state.phase === 'noRole' ? { user: u, checking: true } : { phase: 'loading', user: u, checking: true });
+    FBX.probe().then(p => {
+      if (seq !== watchSeq) return;
+      FBX.check = p;
+      if (FBX.blocking(p)) { setState({ phase: 'setup', setup: p, user: u, checking: false }); return; }
+      setState({ setup: null, warn: p.fs === 'ok' && p.rt === 'ok' ? null : p });
+      subscribe(u, seq);
+    });
+  }
+  function subscribe(u, seq) {
     let owner = undefined, roleDoc = undefined;
     const decide = () => {
-      if (owner === undefined || roleDoc === undefined) return;
+      if (seq !== watchSeq || owner === undefined || roleDoc === undefined) return;
       const role = owner && owner === u.uid ? 'owner' : roleDoc ? roleDoc.role : null;
       const name = (roleDoc && roleDoc.name) || u.displayName || (FBX.state.name || '');
-      setState({ phase: role ? 'member' : 'noRole', role, name, ownerUid: owner || null });
+      setState({ phase: role ? 'member' : 'noRole', role, name, ownerUid: owner || null, checking: false });
       if (role) F.setDoc(F.doc(fs, 'users/' + u.uid), { name, photo: u.photoURL || '', role, seen: Date.now() }, { merge: true }).catch(() => {});
     };
     ownerUnsub = F.onSnapshot(F.doc(fs, 'meta/owner'), s => { owner = s.exists() ? s.data().uid : null; decide(); }, () => { owner = null; decide(); });
     roleUnsub = F.onSnapshot(F.doc(fs, 'roles/' + u.uid), s => { roleDoc = s.exists() ? s.data() : null; decide(); }, () => { roleDoc = null; decide(); });
   }
   F.onAuthStateChanged(auth, u => watchMember(u));
+  FBX.recheck = () => { setState({ phase: 'loading' }); watchMember(auth.currentUser); };
 
   const friendly = e => {
     const c = (e && e.code) || '';
@@ -198,7 +251,10 @@
     if (c.includes('popup-blocked')) return '팝업이 막혔습니다. 브라우저에서 팝업을 허용하고 다시 눌러 주세요.';
     if (c.includes('popup-closed') || c.includes('cancelled-popup')) return '로그인 창이 닫혔습니다.';
     if (c.includes('unauthorized-domain')) return '이 주소가 Firebase 승인된 도메인에 없습니다. Authentication › 설정 › 승인된 도메인에 추가해 주세요.';
-    if (c.includes('operation-not-allowed')) return 'Firebase Authentication에서 이 로그인 방법을 사용 설정해 주세요.';
+    if (c.includes('operation-not-allowed') || c.includes('admin-restricted-operation')) return e.provider === 'anon'
+      ? '익명 로그인이 꺼져 있습니다. 관리자 선생님이 Firebase › Authentication › 로그인 방법에서 「익명」을 사용 설정해야 합니다.'
+      : 'Firebase › Authentication › 로그인 방법에서 「Google」을 사용 설정해 주세요.';
+    if (c === 'permission-denied' && FBX.check && FBX.blocking(FBX.check)) return 'Firebase 규칙이 아직 준비되지 않았습니다. 관리자 선생님께 알려 주세요.';
     if (c.includes('network')) return '인터넷 연결을 확인해 주세요.';
     return (e && e.message) || '문제가 생겼습니다.';
   };
@@ -207,7 +263,7 @@
   // 체육회 지점 요원 · TV 화면: 익명 로그인 + 관리자가 정한 코드
   FBX.joinWithCode = async (role, code, name) => {
     let u = auth.currentUser;
-    if (!u) u = (await F.signInAnonymously(auth)).user;
+    if (!u) { try { u = (await F.signInAnonymously(auth)).user; } catch (e) { e.provider = 'anon'; throw e; } }
     await F.setDoc(F.doc(fs, 'roles/' + u.uid), { role, code: String(code || '').trim(), name: String(name || '').trim().slice(0, 30), at: Date.now() });
   };
   FBX.claimOwner = async () => { const u = auth.currentUser; await F.setDoc(F.doc(fs, 'meta/owner'), { uid: u.uid, at: Date.now() }); };

@@ -49,6 +49,7 @@ function TeacherBox({ st }) {
   const u = st.user, google = !!(u && !u.isAnonymous);
   useEffect(() => { if (!google || st.phase !== 'noRole') return; return FBX.watch('joinRequests/' + u.uid, d => setSent(!!d)); }, [google, st.phase, u && u.uid]);
   const run = async f => { setBusy(true); setErr(''); try { await f(); } catch (e) { setErr(FBX.friendly(e)); } setBusy(false); };
+  if (st.checking) return html`<div class="lg-box"><h3>선생님 (기록 입력 · 관리)</h3><p class="muted small">계정과 설정을 확인하는 중…</p></div>`;
   if (!google) return html`<div class="lg-box">
     <h3>선생님 (기록 입력 · 관리)</h3>
     <p class="muted small">구글 계정으로 로그인합니다. 처음이면 관리자 선생님이 승인해야 편집할 수 있어요.</p>
@@ -67,11 +68,65 @@ function TeacherBox({ st }) {
       <button id="lg-request" class="btn btn-primary btn-block" disabled=${busy} onClick=${() => run(() => FBX.requestEditor(name || u.displayName))}>편집 권한 요청 보내기</button>`}
   </div>`;
 }
+
+/* ---------- 설정 점검 화면: 무엇이 빠졌는지 · 어떻게 고치는지 ---------- */
+const CONSOLE = p => 'https://console.firebase.google.com/project/' + (FBX.projectId || '') + p;
+function CopyRules({ file, label }) {
+  const [msg, setMsg] = useState('');
+  const go = async () => {
+    try {
+      const t = await fetch(file, { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error(r.status); return r.text(); });
+      await navigator.clipboard.writeText(t);
+      setMsg('복사했어요. 콘솔 규칙 칸에 붙여넣으세요.');
+    } catch (e) { setMsg('복사하지 못했습니다. 사이트의 ' + file + ' 파일을 열어 직접 복사해 주세요.'); }
+  };
+  return html`<span class="su-copy"><button class="btn btn-sm btn-primary" onClick=${go}>${label}</button>${msg ? html`<small>${msg}</small>` : null}</span>`;
+}
+function SetupCheck({ st }) {
+  const p = st.setup || {};
+  const anon = !!(st.user && st.user.isAnonymous);
+  const [busy, setBusy] = useState(false);
+  const again = () => { setBusy(true); FBX.recheck(); };
+  const row = (ok, title, body, key) => html`<li key=${key} class=${ok ? 'ok' : 'bad'}><i>${ok ? '✓' : '!'}</i><div><b>${title}</b>${ok ? null : body}</div></li>`;
+  if (anon) return html`<div class="lgate"><div class="lg-card">
+    <div class="lg-head"><${Logo} size=${64} /><div><b>SDSMP 레이저런</b><span>설정 확인</span></div></div>
+    <h2 class="su-h">아직 준비 중이에요</h2>
+    <p class="muted">관리자 선생님이 Firebase 설정을 마치지 않아서 들어갈 수 없습니다. 관리자 선생님께 알려 주세요.</p>
+    <div class="su-act"><button class="btn btn-primary" disabled=${busy} onClick=${again}>다시 확인</button><button class="btn btn-ghost" onClick=${() => FBX.signOut()}>처음으로</button></div>
+  </div></div>`;
+  const fsOk = p.fs !== 'none' && p.fs !== 'old' && p.fs !== 'nodb' && p.fs !== 'open';
+  const rtOk = p.rt !== 'rules' && p.rt !== 'open';
+  return html`<div class="lgate"><div class="lg-card su">
+    <div class="lg-head"><${Logo} size=${64} /><div><b>SDSMP 레이저런</b><span>Firebase 설정 점검</span></div></div>
+    <h2 class="su-h">설정이 ${[!fsOk, !rtOk].filter(Boolean).length}가지 남았어요</h2>
+    <p class="muted small">아래 빨간 항목만 고치고 「다시 확인」을 누르세요. 고친 뒤 반영까지 30초~1분 걸릴 수 있어요.</p>
+    <ol class="su-list">
+      ${row(true, 'Google 로그인 · 승인된 도메인', null, 'a')}
+      ${p.fs === 'nodb' ? row(false, 'Firestore 데이터베이스가 없습니다', html`<p>Firebase 콘솔 › <b>Firestore Database</b> › 「데이터베이스 만들기」 → 위치 <b>asia-northeast3 (서울)</b> → 「프로덕션 모드」로 만든 뒤, 아래 규칙을 게시하세요.</p>
+          <a class="btn btn-sm" href=${CONSOLE('/firestore')} target="_blank" rel="noopener">Firestore 열기</a>`, 'b')
+        : row(true, 'Firestore 데이터베이스', null, 'b')}
+      ${p.fs === 'nodb' ? null : row(fsOk, p.fs === 'old' ? 'Firestore 규칙이 옛 버전입니다 (' + FBX.RULES_V + ' 필요)' : p.fs === 'open' ? 'Firestore 규칙이 「테스트 모드」로 열려 있습니다 — 누구나 기록을 바꿀 수 있어요' : 'Firestore 규칙이 아직 게시되지 않았습니다', html`<ol class="su-steps">
+          <li><${CopyRules} file="firestore.rules" label="① Firestore 규칙 복사" /></li>
+          <li><a class="btn btn-sm" href=${CONSOLE('/firestore/rules')} target="_blank" rel="noopener">② 규칙 화면 열기</a> <small>Firestore Database › 규칙 탭</small></li>
+          <li>③ 편집 칸을 클릭 → <kbd>Ctrl</kbd>+<kbd>A</kbd>로 전부 지우고 <kbd>Ctrl</kbd>+<kbd>V</kbd> 붙여넣기 → 「게시」</li>
+        </ol>`, 'c')}
+      ${p.rt === 'nourl' ? row(false, 'Realtime Database 주소가 설정에 없습니다', html`<p>fb/config.js의 databaseURL을 확인해 주세요.</p>`, 'd')
+        : row(rtOk, 'Realtime Database 규칙' + (p.rt === 'rules' ? '이 아직 게시되지 않았습니다' : p.rt === 'open' ? '이 「테스트 모드」로 열려 있습니다' : ''), html`<ol class="su-steps">
+          <li><${CopyRules} file="database.rules.json" label="① 실시간 DB 규칙 복사" /></li>
+          <li><a class="btn btn-sm" href=${CONSOLE('/database/' + (FBX.projectId || '') + '-default-rtdb/rules')} target="_blank" rel="noopener">② 규칙 화면 열기</a> <small>Realtime Database › 규칙 탭</small></li>
+          <li>③ 전부 지우고 붙여넣기 → 「게시」</li>
+        </ol>`, 'd')}
+    </ol>
+    ${p.fsMsg || p.rtMsg ? html`<details class="su-raw"><summary>자세한 오류</summary><code>${[p.fsMsg, p.rtMsg].filter(Boolean).join('\n')}</code></details>` : null}
+    <div class="su-act"><button id="su-again" class="btn btn-primary" disabled=${busy} onClick=${again}>${busy ? '확인하는 중…' : '다시 확인'}</button><button class="btn btn-ghost" onClick=${() => FBX.signOut()}>로그아웃</button></div>
+  </div></div>`;
+}
 function Gate({ st }) {
-  if (st.phase === 'config') return html`<div class="lg"><div class="lg-card"><${Logo} size=${72} /><h2>설정이 필요합니다</h2><p class="muted">${FBX.error}</p></div></div>`;
-  if (st.phase === 'loading') return html`<div class="lg"><div class="lg-card lg-wait"><${Logo} size=${72} /><p class="muted">불러오는 중…</p></div></div>`;
+  if (st.phase === 'setup') return html`<${SetupCheck} st=${st} />`;
+  if (st.phase === 'config') return html`<div class="lgate"><div class="lg-card"><${Logo} size=${72} /><h2>설정이 필요합니다</h2><p class="muted">${FBX.error}</p></div></div>`;
+  if (st.phase === 'loading') return html`<div class="lgate"><div class="lg-card lg-wait"><${Logo} size=${72} /><p class="muted">불러오는 중…</p></div></div>`;
   const signed = !!st.user;
-  return html`<div class="lg"><div class="lg-card">
+  return html`<div class="lgate"><div class="lg-card">
     <div class="lg-head"><${Logo} size=${64} /><div><b>SDSMP 레이저런</b><span>성덕 레이저런 리그 · 기록 · 중계</span></div></div>
     <div class="lg-grid">
       <${TeacherBox} st=${st} />
@@ -150,7 +205,8 @@ function Rail({ route, nav, open, canEdit, st, onAccess }) {
 
 function Shell({ st }) {
   useStore();
-  const [navState, setNav] = useState(readHash);
+  // 체육회 지점 요원은 처음에 바로 「지점 버튼」으로
+  const [navState, setNav] = useState(() => (!location.hash && st.role === 'staff' ? { route: 'cp', tv: false } : readHash()));
   const [menu, setMenu] = useState(false);
   const [access, setAccess] = useState(false);
   useEffect(() => { const f = () => setNav(readHash()); window.addEventListener('hashchange', f); return () => window.removeEventListener('hashchange', f); }, []);
@@ -178,7 +234,8 @@ function Shell({ st }) {
     <div class=${'scrim' + (menu ? ' open' : '')} onClick=${() => setMenu(false)}></div>
     <${Rail} route=${route} nav=${nav} open=${menu} canEdit=${canEdit} st=${st} onAccess=${() => setAccess(true)} />
     <main class="main" id="main">
-      ${st.role === 'staff' || st.role === 'viewer' ? html`<div class="banner small"><${Icon} n="users" /><div>${ROLE_KO[st.role]}로 들어왔습니다. 화면은 모두 볼 수 있고, 기록과 설정은 선생님 계정에서 바꿉니다.</div></div>` : null}
+      ${st.role === 'staff' && route !== 'cp' && route !== 'cam' ? html`<div class="banner small"><${Icon} n="flag" /><div>지점 요원으로 들어왔습니다. 경기 중에는 <a href="#cp" onClick=${e => { e.preventDefault(); nav.go('cp'); }}>지점 버튼</a> 화면을 켜 두세요. 기록과 설정은 선생님 계정에서 바꿉니다.</div></div>` : null}
+      ${st.role === 'viewer' ? html`<div class="banner small"><${Icon} n="tv" /><div>TV 화면으로 들어왔습니다. 위의 「TV 화면」 버튼을 누르면 송출이 시작됩니다.</div></div>` : null}
       ${body}
     </main>
     ${access ? html`<${AccessPanel} onClose=${() => setAccess(false)} />` : null}

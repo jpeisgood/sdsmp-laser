@@ -1054,3 +1054,176 @@ html.lr-red .lr .tvl-row.over{border-color:#FF4A5E;box-shadow:0 -3px 0 #FF4A5E}
 .lr .tvl-sec input{background:var(--surface-2);border:1px solid var(--line);border-radius:7px;color:var(--ink);font:600 14px var(--f-body);font-variant-numeric:tabular-nums}
 html.lr-red .lr .tvl-sec input{background:rgba(0,0,0,.35);border-color:rgba(255,80,96,.28);color:#fff}
 .lr .tvl-sec input:disabled{opacity:.5}
+/* ===== 지점 버튼 (체육회 지점 요원 휴대폰) ===== */
+.lr .cp-page{display:flex;flex-direction:column;gap:12px;max-width:760px}
+.lr .cp-head{display:flex;align-items:center;gap:14px;padding:12px 14px;border-radius:14px;background:linear-gradient(135deg,rgba(217,43,58,.28),rgba(0,0,0,.25));border:1px solid rgba(255,90,105,.35)}
+.lr .cp-no{display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:64px;height:64px;border-radius:14px;background:#D92B3A;color:#fff;line-height:1}
+.lr .cp-no small{font-size:11px;font-weight:700;opacity:.85}
+.lr .cp-no b{font-family:var(--f-display);font-size:34px;font-weight:900}
+.lr .cp-where{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}
+.lr .cp-where b{font-size:16px}
+.lr .cp-where span{font-size:12.5px;color:var(--t-dim,#E9B6BC)}
+.lr .cp-status{display:flex;gap:6px;flex-wrap:wrap}
+.lr .cp-status span{font-size:12px;font-weight:700;padding:3px 9px;border-radius:999px;background:rgba(255,255,255,.06);color:#E9B6BC;display:inline-flex;align-items:center;gap:5px}
+.lr .cp-status span::before{content:"";width:7px;height:7px;border-radius:50%;background:#F5B342}
+.lr .cp-status span.ok::before{background:#3DDC84}
+.lr .cp-status span.bad{color:#FF8C96}
+.lr .cp-status span.bad::before{background:#FF4D5E}
+.lr .cp-match{display:flex;flex-direction:column;gap:2px}
+.lr .cp-match b{font-size:18px}
+.lr .cp-match span{font-size:13px;color:#E9B6BC}
+.lr .cp-mseg{display:flex}
+.lr .cp-mseg button{flex:1}
+.lr .cp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.lr .cpb{position:relative;display:flex;flex-direction:column;border-radius:16px;overflow:hidden;background:rgba(255,255,255,.04);border:2px solid color-mix(in srgb,var(--vest) 55%,transparent)}
+.lr .cpb-main{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:auto 1fr;grid-template-areas:"lane lane" "logo name" "logo runner" "state state";column-gap:10px;row-gap:3px;align-items:center;padding:12px;min-height:150px;-webkit-tap-highlight-color:transparent;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.lr .cpb-lane{grid-area:lane;justify-self:start;font-size:12px;font-weight:800;padding:2px 8px;border-radius:6px;background:var(--vest);color:var(--vest-ink)}
+.lr .cpb-logo{grid-area:logo;width:46px;height:46px;object-fit:contain}
+.lr .cpb-name{grid-area:name;font-size:17px;line-height:1.15;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lr .cpb-runner{grid-area:runner;font-size:13px;color:#E9B6BC;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lr .cpb-state{grid-area:state;margin-top:6px;font-size:13px;font-weight:700;color:#C99AA0;text-align:center;padding:7px 4px;border-radius:9px;background:rgba(0,0,0,.25)}
+.lr .cpb.on{background:var(--vest);border-color:#fff;box-shadow:0 0 0 3px color-mix(in srgb,var(--vest) 40%,transparent),0 10px 26px -10px var(--vest)}
+.lr .cpb.on .cpb-name,.lr .cpb.on .cpb-runner{color:var(--vest-ink)}
+.lr .cpb.on .cpb-lane{background:rgba(0,0,0,.28);color:#fff}
+.lr .cpb.on .cpb-logo{filter:drop-shadow(0 2px 4px rgba(0,0,0,.35))}
+.lr .cpb.on .cpb-state{background:#fff;color:#14110A;font-size:20px;font-weight:900;letter-spacing:.04em}
+.lr .cpb.on:active{transform:scale(.97)}
+.lr .cpb-main:disabled{cursor:default}
+.lr .cpb:not(.on):not(.done){opacity:.62}
+.lr .cpb.done{border-color:rgba(61,220,132,.6)}
+.lr .cpb.done .cpb-state{color:#7BE3A6;background:rgba(61,220,132,.12)}
+.lr .cpb.hit{animation:cphit .5s ease-out}
+@keyframes cphit{0%{box-shadow:0 0 0 0 rgba(255,255,255,.9)}100%{box-shadow:0 0 0 22px rgba(255,255,255,0)}}
+.lr .cpb-main{-webkit-touch-callout:none}
+.lr .cpb.wait .cpb-state{color:#F5C46B;background:rgba(245,180,60,.10)}
+.lr .cpb-hint{grid-column:1/-1;text-align:center;font-size:11px;color:#C99AA0;margin-top:2px}
+.lr .cpb.wait{position:relative}
+.lr .cpb.wait::after{content:"";position:absolute;left:0;bottom:0;height:4px;width:0;background:var(--vest)}
+.lr .cpb.wait.holding{opacity:1}
+.lr .cpb.wait.holding::after{animation:cphold .8s linear forwards}
+@keyframes cphold{to{width:100%}}
+.lr .cpb-undo{all:unset;cursor:pointer;text-align:center;font-weight:800;font-size:14px;padding:9px;background:#3A1218;color:#FF8C96;border-top:1px solid rgba(255,90,105,.35)}
+.lr .cpb-undo small{opacity:.7;font-weight:600}
+.lr .cp-pick{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}
+.lr .cp-pt{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:2px;padding:10px 6px;border-radius:12px;background:rgba(255,255,255,.05);border:1px solid rgba(255,90,105,.25);text-align:center}
+.lr .cp-pt b{font-family:var(--f-display);font-size:28px;line-height:1}
+.lr .cp-pt span{font-size:12px;font-weight:700}
+.lr .cp-pt small{font-size:11px;color:#C99AA0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lr .cp-pt.on{background:#D92B3A;border-color:#fff}
+.lr .cp-log{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px}
+.lr .cp-log li{display:grid;grid-template-columns:1.6em 10px 1fr auto;gap:10px;align-items:center;font-size:13.5px;padding:6px 8px;border-radius:8px;background:rgba(255,255,255,.03)}
+.lr .cp-log li em{font-style:normal;font-family:var(--f-display);font-weight:900;font-size:17px;color:#FF6B78;text-align:center}
+.lr .cp-log .tmono{font-family:var(--f-display);font-weight:800;font-size:15px}
+.lr .cp-log li i{width:10px;height:22px;border-radius:3px;background:var(--vest)}
+.lr .cp-log li span{color:#C99AA0;font-size:12px}
+.lr .cp-help{font-size:12.5px;color:#C99AA0;margin:0}
+@media (min-width:720px){.lr .cp-grid.n5,.lr .cp-grid.n6{grid-template-columns:repeat(3,minmax(0,1fr))}}
+/* ===== 코스 지점 · 카메라 설정 ===== */
+.lr .pts{display:flex;flex-direction:column;gap:16px}
+.lr .pts-ctl{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.lr .pts-step{display:inline-flex;align-items:center;gap:6px}
+.lr .pts-step b{min-width:2ch;text-align:center;font-size:18px;font-family:var(--f-display)}
+.lr .pts-len{display:inline-flex;align-items:center;gap:6px;font-size:13px}
+.lr .pts-len .input{width:84px;height:30px}
+.lr .pts-map{border-radius:12px;overflow:hidden;touch-action:none;background:#061226}
+.lr .pts-map svg{display:block;width:100%;height:auto}
+.lr .pts-no{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#2A3350;color:#fff;font-family:var(--f-display)}
+.lr .pts-no.cam{border-radius:8px;background:#D92B3A}
+.lr .pts-who{display:flex;align-items:center;gap:8px}
+.lr .pts-who .select{max-width:210px}
+.lr .pts-dot{width:9px;height:9px;border-radius:50%;background:#55607A;flex:none}
+.lr .pts-dot.on{background:#3DDC84;box-shadow:0 0 0 3px rgba(61,220,132,.2)}
+.lr .pts-cam{cursor:pointer}
+.lr .pts-cam.on{background:#D92B3A;color:#fff;border-color:#D92B3A}
+.lr .cam-how{margin:0 0 12px;padding-left:20px;display:flex;flex-direction:column;gap:5px;font-size:13.5px;line-height:1.5}
+.lr .cam-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin-bottom:10px}
+.lr .camc{display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid rgba(255,90,105,.25)}
+.lr .camc-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.lr .camc-head b{font-family:var(--f-display);font-size:20px;color:#FF6B78}
+.lr .camc-head span{font-size:12.5px;color:#C99AA0}
+.lr .camc-body{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
+.lr .camc-side{display:flex;flex-direction:column;gap:8px;flex:1 1 140px;min-width:0}
+.lr .camc-prev{aspect-ratio:16/9;background:#000;border-radius:8px;overflow:hidden}
+.lr .camc-prev iframe{width:100%;height:100%;border:0;display:block}
+/* 코스 위 지점 표시 (설정 지도 · TV) */
+.lr .cpm text{font-family:var(--f-display);font-weight:800;font-size:16px;fill:#fff;pointer-events:none}
+.lr .cpm-bg{fill:rgba(10,20,40,.82);stroke:#fff;stroke-width:2}
+.lr .cpm-cam{fill:#D92B3A;stroke:#fff;stroke-width:2}
+.lr .cpm.edit{cursor:grab}
+.lr .cpm.drag{cursor:grabbing}
+.lr .cpm.drag .cpm-bg,.lr .cpm.drag .cpm-cam{stroke:#FFE14D;stroke-width:4}
+.lr .ltv-course .cpm{opacity:.78}
+.lr .ltv-course .cpm.live{opacity:1}
+.lr .ltv-course .cpm.live .cpm-cam{stroke:#FFE14D;stroke-width:4;animation:cpmlive 1.4s ease-in-out infinite}
+@keyframes cpmlive{50%{stroke-width:7}}
+.lr .cpm-layer.dim,.lr .camm-layer.dim{opacity:.38;pointer-events:none}
+/* 카메라 표시 (C1, C2 …) — 지점과 따로 */
+.lr .camm-link{stroke:#FF6B78;stroke-width:2;stroke-dasharray:3 3;opacity:.85}
+.lr .camm-dot{fill:#FF6B78;stroke:#fff;stroke-width:1}
+.lr .camm-bg{fill:#D92B3A;stroke:#fff;stroke-width:2}
+.lr .camm text{font-family:var(--f-display);font-weight:800;font-size:15px;fill:#fff;pointer-events:none}
+.lr .camm.edit{cursor:grab}
+.lr .camm.drag{cursor:grabbing}
+.lr .camm.drag .camm-bg{stroke:#FFE14D;stroke-width:4}
+.lr .ltv-course .camm{opacity:.55}
+.lr .ltv-course .camm.live{opacity:.9}
+.lr .ltv-course .camm.on{opacity:1}
+.lr .ltv-course .camm.on .camm-bg{stroke:#FFE14D;stroke-width:4;animation:cpmlive 1.4s ease-in-out infinite}
+.lr .cam-set{margin-bottom:4px}
+.lr .pts-lab{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--t-soft,#E9B6BC)}
+.lr .pts-lab .select{width:auto;min-width:170px}
+.lr .pts-map-cam{margin-top:4px}
+/* TV 카메라 묶음: 켜진 CAM을 미리 연결해 두고 고른 것만 보인다 (영상 칸 위에 겹침) */
+.lr .ltv-camdeck{position:absolute;z-index:4;pointer-events:none;background:#000;border-radius:calc(var(--u)*.7);overflow:hidden;transition:opacity .25s}
+.lr .ltv-camdeck iframe{position:absolute;inset:0;width:100%;height:100%;border:0;opacity:0;z-index:0}
+.lr .ltv-camdeck iframe.on{opacity:1;z-index:1}
+.lr .ltv-camdeck-gap{display:none}
+.lr .ltv-camdeck .ltv-cam-wait{z-index:3}
+/* TV 카메라 */
+.lr .ltv-cam{position:absolute;inset:0;background:#000}
+.lr .ltv-cam iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+.lr .ltv-cam-tag{position:absolute;left:calc(var(--u)*.8);top:calc(var(--u)*.7);background:rgba(217,43,58,.92);color:#fff;font-weight:800;font-size:calc(var(--u)*1.3);padding:calc(var(--u)*.15) calc(var(--u)*.7);border-radius:calc(var(--u)*.3);display:inline-flex;align-items:center;gap:calc(var(--u)*.45);z-index:2}
+.lr .ltv-cam-tag i{width:.6em;height:.6em;border-radius:50%;background:#fff;animation:blink 1.4s infinite}
+.lr .ltv-cam-wait{position:absolute;inset:0;display:grid;place-items:center;color:#E9B6BC;font-size:calc(var(--u)*1.5);font-weight:700;background:radial-gradient(circle,rgba(60,10,16,.6),#000)}
+.lr.lr-tv .tv-foot .cam-ctl{display:inline-flex;align-items:center;gap:.4em;padding-right:.6em;margin-right:.2em;border-right:1px solid rgba(255,90,105,.3)}
+.lr.lr-tv .tv-foot .cam-ctl button{padding:0 .8em}
+.lr.lr-tv .tv-foot .cam-ctl button[aria-pressed="true"]{background:#D92B3A;border-color:#fff;color:#fff}
+.lr.lr-tv .tv-foot .cam-ctl button.sug{box-shadow:inset 0 -3px 0 #FFE14D}
+/* 코스 편집기: 사격장 손잡이 (옮기기 · 돌리기 · 크기 · 들어가는 곳) */
+.lr .rh-body{fill:rgba(255,225,77,.06);stroke:#FFE14D;stroke-width:2;stroke-dasharray:7 5;cursor:move}
+.lr .rh.on .rh-body{fill:rgba(255,225,77,.14)}
+.lr .rh-stem{stroke:#FFE14D;stroke-width:2}
+.lr .rh-rot{fill:#fff;stroke:#FFE14D;stroke-width:3;cursor:grab}
+.lr .rh-size{fill:#FFE14D;stroke:#14110A;stroke-width:1.5;cursor:nwse-resize}
+.lr .rh-anchor rect{fill:#FFE14D;stroke:#14110A;stroke-width:1.5;cursor:pointer}
+.lr .rh-rot:hover,.lr .rh-size:hover,.lr .rh-anchor:hover rect{filter:drop-shadow(0 0 6px rgba(255,225,77,.9))}
+.lr .range-link{fill:none;stroke:rgba(255,225,77,.75);stroke-dasharray:6 5;stroke-linecap:round}
+.lr .course-tip{margin:6px 10px 8px;font-size:12.5px;color:#E9B6BC;line-height:1.5}
+.lr .course-tip b{color:#FFE14D;font-weight:700}
+.lr .ltv-course .range-link{stroke:rgba(255,255,255,.4)}
+/* CAM 켜기 (휴대폰) */
+.lr .camp{display:flex;flex-direction:column;gap:12px;max-width:760px}
+.lr .camp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.lr .camp-btn{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;gap:4px;padding:16px 14px;border-radius:16px;background:linear-gradient(160deg,rgba(217,43,58,.28),rgba(0,0,0,.3));border:2px solid rgba(255,90,105,.35);-webkit-tap-highlight-color:transparent}
+.lr .camp-btn b{font-family:var(--f-display);font-size:30px;line-height:1;color:#fff}
+.lr .camp-btn span{font-size:12.5px;color:#E9B6BC}
+.lr .camp-btn em{font-style:normal;margin-top:8px;text-align:center;font-weight:800;padding:8px;border-radius:10px;background:#fff;color:#14110A}
+.lr .camp-btn.mine{border-color:#fff}
+.lr .camp-btn.live em{background:rgba(61,220,132,.18);color:#7BE3A6}
+.lr .camp-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.lr .camp-live{display:inline-flex;align-items:center;gap:7px;font-weight:900;font-size:18px;color:#fff;background:#D92B3A;padding:5px 12px;border-radius:10px}
+.lr .camp-live i{width:9px;height:9px;border-radius:50%;background:#fff;animation:blink 1.4s infinite}
+.lr .camp-where{font-size:13px;color:#E9B6BC;flex:1}
+.lr .camp-frame{aspect-ratio:4/3;background:#000;border-radius:14px;overflow:hidden;border:1px solid rgba(255,90,105,.35)}
+.lr .camp-frame iframe{width:100%;height:100%;border:0;display:block}
+.lr .camp-tips{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:5px;font-size:13.5px;line-height:1.5}
+.lr .camp-alt{font-size:13px;color:#FF8C96;font-weight:700}
+.lr .camc.live{border-color:rgba(61,220,132,.6)}
+.lr.lr-tv .tv-foot .cam-ctl button i{display:inline-block;width:.5em;height:.5em;border-radius:50%;background:#55607A;margin-right:.4em;vertical-align:.1em}
+.lr.lr-tv .tv-foot .cam-ctl button.live i{background:#3DDC84;box-shadow:0 0 .4em #3DDC84}
+.lr .bc-cam{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;font-size:13px;color:#E9B6BC}
+.lr .bc-cam .cam-ctl{display:inline-flex;gap:6px;flex-wrap:wrap}
+.lr .bc-cam .cam-ctl button{height:30px;padding:0 10px;border-radius:8px;border:1px solid rgba(255,90,105,.3);background:rgba(255,255,255,.04);color:#F7EDEE;font-weight:700;font-size:12.5px;cursor:pointer}
+.lr .bc-cam .cam-ctl button[aria-pressed="true"]{background:#D92B3A;border-color:#fff}
+.lr .bc-cam .cam-ctl button i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#55607A;margin-right:5px}
+.lr .bc-cam .cam-ctl button.live i{background:#3DDC84}
