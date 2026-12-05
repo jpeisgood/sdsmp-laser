@@ -3591,15 +3591,19 @@ function RuleSettings(){
   </div>`;
 }
 /** 코스 편집기에서 사격장 그림을 직접 다루는 손잡이: 끌어서 옮기기 · 위 동그라미로 돌리기 · 모서리 네모로 크기 · 코스 위 ◆로 들어가는 지점 */
-function RangeHandles({frame,onDown,active}){
+function RangeHandles({frame,onDown,active,hover=false}){
   const {c,c0,rk,halfW}=frame,rad=frame.angle*Math.PI/180,cos=Math.cos(rad),sin=Math.sin(rad);
   const W=(lx,ly)=>({x:c.x+(lx*cos-ly*sin)*rk,y:c.y+(lx*sin+ly*cos)*rk});
   const corners=[W(-halfW-8,-206),W(halfW+8,-206),W(halfW+8,-20),W(-halfW-8,-20)];
   const pts=corners.map(p=>p.x.toFixed(1)+','+p.y.toFixed(1)).join(' ');
+  // 마우스를 올렸을 때만 손잡이를 보이는 곳(코스 지점 화면): 손잡이까지 넉넉히 덮는 보이지 않는 칸
+  const mx=8+22/Math.max(rk,.05),mt=206+48/Math.max(rk,.05),mb=20-14/Math.max(rk,.05); // 손잡이(동그라미 · 네모)까지 덮는 여유(화면 단위)
+  const hitPts=hover?[W(-halfW-mx,-mt),W(halfW+mx,-mt),W(halfW+mx,-mb),W(-halfW-mx,-mb)].map(p=>p.x.toFixed(1)+','+p.y.toFixed(1)).join(' '):null;
   const top=W(0,-206),up={x:sin,y:-cos},rot={x:top.x+up.x*30,y:top.y+up.y*30};
   const size=corners[1];
   const dn=m=>e=>{e.preventDefault();e.stopPropagation();onDown(m,e);};
-  return html`<g class=${'rh'+(active?' on':'')}>
+  return html`<g class=${'rh'+(active?' on':'')+(hover?' rh-hover':'')}>
+    ${hover?html`<polygon class="rh-hit" points=${hitPts} onPointerDown=${dn('move')}></polygon>`:null}
     <polygon class="rh-body" points=${pts} onPointerDown=${dn('move')}><title>끌어서 사격장 옮기기</title></polygon>
     <line class="rh-stem" x1=${top.x} y1=${top.y} x2=${rot.x} y2=${rot.y}></line>
     <circle class="rh-rot" cx=${rot.x} cy=${rot.y} r="9" onPointerDown=${dn('rot')}><title>돌려서 방향 바꾸기</title></circle>
@@ -4524,20 +4528,29 @@ function RankScene({slide}){
     <div class="col"><ol>${b.map((r,i)=>rankLi(r,i+5,'',true))}</ol></div>
   </div>`;
 }
+/** TV 경기 일정: 시간 · 조 · 그 조 학급 로고(아래에 학년 · 반) */
 function ScheduleScene({now}){
   const ms=scopedMatches();
   const today=todayStr();
   const day=ms.filter(m=>m.date===today);
-  const list=(day.length?day:ms).slice(0,9);
+  const list=(day.length?day:ms).slice(0,8);
   return html`<section class="ltv-board ltv-sched">
     <h3>${day.length?fmtDateKo(today)+' 경기 일정':'경기 일정'}</h3>
-    <ol>${list.map(m=>html`<li key=${m.id} class=${'s-'+m.status}>
-      <${Tm} class="sc-time" v=${effectiveTimeStr(m)}/>
-      <strong>${m.title}</strong>
-      <span class="sc-teams">${teamLabel(m)}</span>
-      <span class="sc-flags">${m.delayMin>0?html`<em class="f-delay">지연 ${m.delayMin}분</em>`:null}${m.changed?html`<em class="f-change">일정 변경</em>`:null}</span>
-      <span class="ltv-status ${(STATUS[m.status]||STATUS.tbd).c}">${(STATUS[m.status]||STATUS.tbd).t}</span>
-    </li>`)}</ol>
+    <ol style=${'--n:'+Math.max(1,list.length)}>${list.map(m=>{
+      const cs=(m.classIds||[]).map(id=>Store.doc('classes',id)).filter(Boolean).sort((a,b)=>(a.grade-b.grade)||(a.num-b.num));
+      const stt=STATUS[m.status]||STATUS.tbd;
+      return html`<li key=${m.id} class=${'sc-row s-'+(m.status||'tbd')}>
+        <div class="sc-when">
+          <${Tm} class="sc-time" v=${effectiveTimeStr(m)}/>
+          ${m.date!==today?html`<small class="sc-date">${fmtDateKo(m.date,false)}</small>`:null}
+        </div>
+        <div class="sc-group"><strong>${m.title}</strong><span class=${'ltv-status '+stt.c}>${stt.t}</span></div>
+        <div class="sc-classes">${cs.length?cs.map(c=>html`<figure class="sc-cls" key=${c.id}>
+          <${Logo} cls=${c} className="sc-logo"/>
+          <figcaption>${c.grade}학년 ${c.num}반</figcaption>
+        </figure>`):html`<span class="sc-empty">학급 미정</span>`}</div>
+        <div class="sc-flags">${m.delayMin>0?html`<em class="f-delay">지연 ${m.delayMin}분</em>`:null}${m.changed?html`<em class="f-change">일정 변경</em>`:null}</div>
+      </li>`;})}</ol>
   </section>`;
 }
 function NextScene({next,now,media}){
@@ -4976,13 +4989,13 @@ function splitCs(run,i,a,b,t,st){
   const end=l[b]!=null?l[b]:t;
   return toCs(Math.max(0,end-l[a])*(run.scale||1),st.rounding);
 }
-/** 현장 TV 버튼은 짧게: 출발 · 사로 도착 · 사격 완료 · 도착 (다음 주자 자동 출발은 설정대로 함께 처리된다) */
-function venueLabel(run,s){
-  const last=s.cur===s.n-1,ret=run.returnRun!==false;
+/** 현장 TV 버튼: 출발 · 사로 도착 · 사격 완료 · 도착. 다음 주자가 자동 출발하면 「도착 · 다음 주자 출발」처럼 함께 알려 준다. */
+function venueLabel(run,s,st){
+  const last=s.cur===s.n-1,ret=run.returnRun!==false,auto=!!(st&&st.autoNextStart);
   if(s.phase==='ready') return (s.cur+1)+'번 주자 출발';
   if(s.phase==='run1') return '사로 도착';
-  if(s.phase==='shoot') return !ret&&last?'사격 완료 · 끝':'사격 완료';
-  return last?'최종 도착':'도착';
+  if(s.phase==='shoot') return !ret&&last?'사격 완료 · 끝':(!ret&&auto?'사격 완료 · 다음 주자 출발':'사격 완료');
+  return last?'최종 도착':(auto?'도착 · 다음 주자 출발':'도착');
 }
 function VenueLane({m,run,row,st,rec,hotkey}){
   const c=Store.doc('classes',run.classId);
@@ -5051,7 +5064,7 @@ function VenueLane({m,run,row,st,rec,hotkey}){
     ${rec?html`<div class="vt-rec">
       <button id=${'vt-act-'+run.lane} class=${'vt-act act-'+ph+(isFinal?' act-final':'')} disabled=${done||!n}
         onPointerDown=${()=>{pressAt.current=Date.now();}} onClick=${act}>
-        <span>${done?'완주':n?venueLabel(run,s):'참가자 없음'}</span>${hotkey&&!done&&n?html`<kbd>${hotkey}</kbd>`:null}
+        ${(()=>{const t=done?'완주':n?venueLabel(run,s,st):'참가자 없음',k=t.indexOf(' · ');return k<0?html`<span>${t}</span>`:html`<span class="vt-two">${t.slice(0,k)}<small>${t.slice(k+3)}</small></span>`;})()}${hotkey&&!done&&n?html`<kbd>${hotkey}</kbd>`:null}
       </button>
       <button class="vt-undo" aria-label=${run.lane+'사로 되돌리기'} title="방금 누른 버튼 되돌리기" disabled=${run.virtual||!started} onClick=${()=>Actions.undo(m.id,run.classId)}><${Icon} n="undo" s=${18}/></button>
     </div>`:null}
@@ -6129,7 +6142,7 @@ const Css={
     this.state=1;
     const done=()=>{if(this.state===2)return;this.state=2;this.subs.forEach(f=>f());};
     const el=document.createElement('link');
-    el.rel='stylesheet';el.href='laser.css';
+    el.rel='stylesheet';el.href='laser.css'+(window.SD_BUILD?'?v='+window.SD_BUILD:'');
     el.onload=done;el.onerror=done;
     document.head.appendChild(el);
     setTimeout(done,4000);
@@ -6362,27 +6375,63 @@ function CamMarks({geo,k=1,on=null,live=null,dragN=null,tmp={},onDown,dim=false}
       </g>
     </g>`;})}</g>`;
 }
-/** 코스 그림 위에서 번호를 끌어 위치를 정한다. mode='cp'(지점) 또는 'cam'(카메라). 다른 쪽은 흐리게 보여 준다. */
+/** 코스 그림 위에서 번호를 끌어 위치를 정한다. mode='cp'(지점) 또는 'cam'(카메라). 다른 쪽은 흐리게 보여 준다.
+    지점 지도에서는 사격장 그림도 바로 고친다: 마우스를 올리면 노란 테두리 → 끌어서 옮기기 · 동그라미로 돌리기 · 네모로 크기 · ◆ 들어가는 곳. 놓으면 바로 저장. */
 function CourseDragMap({geo,ra,mode,onSave}){
   const course=CFG.course(),st=CFG.settings();
   const svgRef=useRef(null);
   const [dragN,setDragN]=useState(null);
   const [tmp,setTmp]=useState({});
+  const [rdrag,setRdrag]=useState(null);   // 사격장 손잡이 끌기: {m,sx,sy,base}
+  const [rtmp,setRtmp]=useState(null);     // 끄는 동안의 사격장 값 {off,angle,rs,ra}
+  const rangeEdit=mode==='cp'&&Store.canWrite()&&!geo.empty;
+  const base={off:course.rangeOffset,angle:course.rangeAngle||0,rs:course.rangeScale,ra};
+  const R=rtmp||base;
+  const frame=rangeFrame(geo,R.ra,R.angle,st.laneCount,course.markScale,R.rs,R.off);
   const toSvg=e=>{const svg=svgRef.current;if(!svg)return null;const pt=svg.createSVGPoint();pt.x=e.clientX;pt.y=e.clientY;return pt.matrixTransform(svg.getScreenCTM().inverse());};
   const onDown=(e,n)=>{e.preventDefault();e.stopPropagation();setDragN(n);try{svgRef.current.setPointerCapture(e.pointerId);}catch(x){}};
   const pOf=e=>{
     const q=toSvg(e);if(!q)return null;
     let p=clamp(geo.nearest(q.x,q.y),.005,.995);
-    if(mode==='cp'&&Math.abs(p-ra)<.015)p=ra+(p<ra?-.015:.015); // 지점은 사격장 바로 앞뒤에 두지 않는다(카메라는 사격장도 됨)
+    if(mode==='cp'&&Math.abs(p-R.ra)<.015)p=R.ra+(p<R.ra?-.015:.015); // 지점은 사격장 바로 앞뒤에 두지 않는다(카메라는 사격장도 됨)
     return p;
   };
-  const onMove=e=>{if(dragN==null)return;const p=pOf(e);if(p!=null)setTmp({[dragN]:p});};
-  const onUp=()=>{if(dragN==null)return;const p=tmp[dragN];if(p!=null)onSave(dragN,p);setDragN(null);setTimeout(()=>setTmp({}),400);};
+  const rangeDown=(m,e)=>{const q=toSvg(e);if(!q)return;try{svgRef.current.setPointerCapture(e.pointerId);}catch(x){}setRdrag({m,sx:q.x,sy:q.y,base:{...R,off:{...R.off}}});};
+  const rangeMove=e=>{
+    const q=toSvg(e);if(!q)return;
+    const b=rdrag.base,c=rangeFrame(geo,b.ra,b.angle,st.laneCount,course.markScale,b.rs,b.off).c;
+    if(rdrag.m==='move') setRtmp({...b,off:{x:Math.round(b.off.x+q.x-rdrag.sx),y:Math.round(b.off.y+q.y-rdrag.sy)}});
+    else if(rdrag.m==='rot'){
+      let a=Math.atan2(q.x-c.x,-(q.y-c.y))*180/Math.PI;
+      for(const s0 of [-180,-90,0,90,180]) if(Math.abs(a-s0)<4) a=s0; // 반듯한 각도에 살짝 붙는다
+      setRtmp({...b,angle:Math.round(a)});
+    }else if(rdrag.m==='size'){
+      const d0=Math.hypot(rdrag.sx-c.x,rdrag.sy-c.y)||1,d1=Math.hypot(q.x-c.x,q.y-c.y);
+      setRtmp({...b,rs:Math.round(clamp(b.rs*d1/d0,0.2,2)*20)/20});
+    }else if(rdrag.m==='anchor'){
+      // 들어가는 곳을 옮겨도 그림은 제자리에 두도록 옮김 값을 함께 고친다
+      const np=clamp(geo.nearest(q.x,q.y),.02,.99),a0=geo.at(b.ra),a1=geo.at(np);
+      setRtmp({...b,ra:np,off:{x:Math.round(b.off.x+a0.x-a1.x),y:Math.round(b.off.y+a0.y-a1.y)}});
+    }
+  };
+  const rangeUp=()=>{
+    const v=rtmp,m=rdrag&&rdrag.m;setRdrag(null);
+    if(!v) return;
+    const patch={rangeOffset:v.off,rangeAngle:v.angle,rangeScale:v.rs};
+    if(m==='anchor') patch.rangeAt=+v.ra.toFixed(4);
+    Actions.saveConfig('course',patch);
+    ActLog.add(m==='rot'?'사격장 방향 '+v.angle+'°':m==='size'?'사격장 크기 '+Math.round(v.rs*100)+'%':m==='anchor'?'사격장 들어가는 곳 옮김':'사격장 위치 옮김');
+    setTimeout(()=>setRtmp(null),500);
+  };
+  const onMove=e=>{if(rdrag){rangeMove(e);return;}if(dragN==null)return;const p=pOf(e);if(p!=null)setTmp({[dragN]:p});};
+  const onUp=()=>{if(rdrag){rangeUp();return;}if(dragN==null)return;const p=tmp[dragN];if(p!=null)onSave(dragN,p);setDragN(null);setTimeout(()=>setTmp({}),400);};
   const k=Math.max(.7,course.markScale);
-  return html`<div class=${'pts-map pts-map-'+mode} onPointerMove=${onMove} onPointerUp=${onUp} onPointerCancel=${onUp}>
-    <${CourseSvg} svgRef=${svgRef} geo=${geo} rangeAt=${ra} rangeAngle=${course.rangeAngle} laneCount=${st.laneCount} bgId=${course.bgId} bgDim=${course.bgDim} preset=${course.bgPreset} k=${course.markScale} rs=${course.rangeScale} off=${course.rangeOffset}>
+  const camsOn=!!window.SD_LASER_ONLY; // 카메라는 대회 사이트에서만
+  return html`<div class=${'pts-map pts-map-'+mode+(rdrag?' rh-dragging':'')} onPointerMove=${onMove} onPointerUp=${onUp} onPointerCancel=${onUp}>
+    <${CourseSvg} svgRef=${svgRef} geo=${geo} rangeAt=${R.ra} rangeAngle=${R.angle} laneCount=${st.laneCount} bgId=${course.bgId} bgDim=${course.bgDim} preset=${course.bgPreset} k=${course.markScale} rs=${R.rs} off=${R.off}>
+      ${rangeEdit?html`<${RangeHandles} frame=${frame} active=${!!rdrag} onDown=${rangeDown} hover/>`:null}
       ${mode==='cp'
-        ?html`<${CamMarks} geo=${geo} k=${k} dim/><${CpMarks} geo=${geo} k=${k} dragN=${dragN} tmp=${tmp} onDown=${onDown}/>`
+        ?html`${camsOn?html`<${CamMarks} geo=${geo} k=${k} dim/>`:null}<${CpMarks} geo=${geo} k=${k} dragN=${dragN} tmp=${tmp} onDown=${onDown}/>`
         :html`<${CpMarks} geo=${geo} k=${k} dim/><${CamMarks} geo=${geo} k=${k} dragN=${dragN} tmp=${tmp} onDown=${onDown}/>`}
     <//>
   </div>`;
@@ -6448,7 +6497,8 @@ function PointsPage(){
         <label class="pts-len">코스 길이 <input class="input" type="number" min="50" max="5000" step="10" value=${cfg.len} onChange=${e=>saveAll({len:clamp(+e.target.value||350,50,5000)})}/> m</label>
         <button class="btn btn-sm" onClick=${spread}>고르게 다시 배치</button>
       </div>`}>
-      <p class="muted small" style="margin:0 0 10px">동그라미 번호(①②…)를 끌어 지점 요원이 서는 자리로 옮기세요. 사격장 바로 앞뒤에는 놓을 수 없어요. ${site?'흐린 C 표시는 카메라 자리입니다(아래 「카메라 중계」에서 따로 옮김).':''}</p>
+      <p class="muted small" style="margin:0 0 6px">동그라미 번호(①②…)를 끌어 지점 요원이 서는 자리로 옮기세요. 사격장 바로 앞뒤에는 놓을 수 없어요. ${site?'흐린 C 표시는 카메라 자리입니다(아래 「카메라 중계」에서 따로 옮김).':''}</p>
+      <p class="muted small pts-range-tip" style="margin:0 0 10px"><b>사격장 그림</b>에 마우스를 올리면 노란 테두리가 나와요: <b>끌어서 옮기기</b> · 위 <b>동그라미</b>로 돌리기 · 모서리 <b>네모</b>로 크기 · 코스 위 <b>◆</b>는 선수가 사격장으로 들어가는 곳. 손을 떼면 바로 저장되고 TV에도 바로 바뀝니다.</p>
       <${CourseDragMap} geo=${geo} ra=${ra} mode="cp" onSave=${(n,p)=>setPoint(n,{p})}/>
     <//>
     <${Panel} title="지점 요원 배정" kicker="체육회">

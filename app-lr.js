@@ -55,6 +55,7 @@ function TeacherBox({ st }) {
     <p class="muted small">구글 계정으로 로그인합니다. 처음이면 관리자 선생님이 승인해야 편집할 수 있어요.</p>
     ${err ? html`<p class="lg-err">${err}</p>` : null}
     <button id="lg-google" class="btn btn-primary btn-block" disabled=${busy} onClick=${() => run(FBX.signInGoogle)}>Google로 로그인</button>
+    ${isStandalone() ? html`<p class="muted small" style="margin:6px 0 0">홈 화면 앱에서 Google 로그인이 안 되면 Safari · Chrome에서 사이트를 열어 로그인하세요.</p>` : null}
   </div>`;
   return html`<div class="lg-box">
     <h3>${u.displayName || u.email} 선생님</h3>
@@ -121,6 +122,47 @@ function SetupCheck({ st }) {
     <div class="su-act"><button id="su-again" class="btn btn-primary" disabled=${busy} onClick=${again}>${busy ? '확인하는 중…' : '다시 확인'}</button><button class="btn btn-ghost" onClick=${() => FBX.signOut()}>로그아웃</button></div>
   </div></div>`;
 }
+/* ---------- 휴대폰 홈 화면 앱 · 새 버전 알림 ---------- */
+const isStandalone = () => { try { return window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; } catch (e) { return false; } };
+const isIOS = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+function InstallTip() {
+  const [open, setOpen] = useState(false);
+  if (isStandalone()) return null;
+  const ios = isIOS();
+  return html`<div class="lg-install">
+    <button type="button" class="linkish" id="lg-install" onClick=${() => setOpen(!open)}>${open ? '닫기' : '휴대폰 홈 화면에 앱으로 추가하기'}</button>
+    ${open ? html`<div class="lg-install-body">
+      <div class=${ios ? 'on' : ''}><b>아이폰</b><ol><li><b>Safari</b>로 이 사이트를 엽니다</li><li>아래쪽 <b>공유</b> 버튼(네모에 위쪽 화살표)</li><li><b>홈 화면에 추가</b> → <b>추가</b></li></ol></div>
+      <div class=${ios ? '' : 'on'}><b>안드로이드</b><ol><li><b>Chrome</b>으로 이 사이트를 엽니다</li><li>오른쪽 위 <b>⋮</b> 메뉴</li><li><b>홈 화면에 추가</b>(또는 <b>앱 설치</b>)</li></ol></div>
+      <p class="muted small">홈 화면 아이콘은 이 사이트를 바로 여는 바로가기라, 새 버전을 올리면 따로 업데이트할 필요 없이 그대로 바뀝니다. 처음 한 번은 앱 안에서 다시 로그인(코드 입력)해야 합니다.</p>
+    </div>` : null}
+  </div>`;
+}
+/** 새 버전 알림: 사이트를 새로 올리면(version.json의 build가 바뀌면) 위에 「새 버전 적용」 띠가 뜬다. 홈 화면 앱처럼 오래 켜 둔 화면용. */
+function UpdateBar() {
+  const [fresh, setFresh] = useState(false);
+  useEffect(() => {
+    const mine = window.SD_BUILD;
+    if (!mine) return;
+    let stop = false;
+    const check = async () => {
+      if (stop || document.hidden) return;
+      try {
+        const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+        if (!r.ok) return;
+        const j = await r.json();
+        if (j && j.build && j.build !== mine) setFresh(true);
+      } catch (e) { /* 오프라인이면 다음에 */ }
+    };
+    const t = setInterval(check, 3 * 60 * 1000);
+    const vis = () => { if (!document.hidden) check(); };
+    document.addEventListener('visibilitychange', vis);
+    setTimeout(check, 15000);
+    return () => { stop = true; clearInterval(t); document.removeEventListener('visibilitychange', vis); };
+  }, []);
+  if (!fresh) return null;
+  return html`<div class="lr-update" role="status"><span>새 버전이 올라왔습니다.</span><button type="button" class="btn btn-sm btn-primary" id="lr-update-go" onClick=${() => location.reload()}>지금 적용</button><button type="button" class="btn btn-sm btn-ghost" onClick=${() => setFresh(false)}>나중에</button></div>`;
+}
 function Gate({ st }) {
   if (st.phase === 'setup') return html`<${SetupCheck} st=${st} />`;
   if (st.phase === 'config') return html`<div class="lgate"><div class="lg-card"><${Logo} size=${72} /><h2>설정이 필요합니다</h2><p class="muted">${FBX.error}</p></div></div>`;
@@ -132,6 +174,7 @@ function Gate({ st }) {
       <${TeacherBox} st=${st} />
       <${CodeJoin} st=${st} />
     </div>
+    <${InstallTip} />
     ${signed ? html`<p class="lg-foot muted small">${st.user.isAnonymous ? '코드 확인 전입니다.' : '로그인됨: ' + (st.user.email || '')} <button class="linkish" onClick=${() => FBX.signOut()}>로그아웃</button></p>` : null}
   </div></div>`;
 }
@@ -253,7 +296,7 @@ function Root() {
     SD.boot();
   }
   if (booted && st.phase !== 'member') { location.reload(); return null; } // 로그아웃 · 권한 삭제: 처음부터 다시
-  return st.phase === 'member' ? html`<${Shell} st=${st} />` : html`<${UI.Waves} page=${true} /><${Gate} st=${st} /><${Toasts} />`;
+  return st.phase === 'member' ? html`<${Shell} st=${st} /><${UpdateBar} />` : html`<${UI.Waves} page=${true} /><${Gate} st=${st} /><${Toasts} /><${UpdateBar} />`;
 }
 render(html`<${Root} />`, document.getElementById('app'));
 })();

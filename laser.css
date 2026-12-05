@@ -589,11 +589,28 @@ html.lr-red .lr .kpi-link:active{box-shadow:inset 0 2px 4px rgba(0,0,0,.45)}
 .lr .tt-cls{font-family:var(--f-display);font-size:calc(var(--u)*1.45);color:var(--t-dim);font-weight:700}
 .lr .tt-time{margin-left:auto;font-family:var(--f-display);font-size:calc(var(--u)*2.4);font-weight:900}
 .lr .ltv-sched{height:100%}
-.lr .ltv-sched ol{flex:1;display:flex;flex-direction:column;min-height:0}
-.lr .ltv-sched li{flex:0 1 calc(var(--u)*5.2);display:flex;align-items:center;gap:calc(var(--u)*1.4);border-top:calc(var(--u)*.06) solid #18234A;font-size:calc(var(--u)*1.7);min-height:0;padding-inline:calc(var(--u)*.4)}
-.lr .sc-time{font-family:var(--f-display);font-size:1.9em;font-weight:900;width:calc(var(--u)*8.4);flex:none}
-.lr .ltv-sched strong{font-weight:800;width:calc(var(--u)*13);flex:none}
-.lr .sc-teams{color:var(--t-soft);flex:1;min-width:0}
+
+
+.lr .ltv-sched ol{flex:1;display:flex;flex-direction:column;gap:calc(var(--u)*.55);min-height:0;margin-top:calc(var(--u)*.2)}
+.lr .ltv-sched li.sc-row{flex:1 1 0;max-height:calc(var(--u)*min(16, 64 / var(--n)));min-height:0;container-type:size;display:grid;grid-template-columns:calc(var(--u)*10.5) calc(var(--u)*12) minmax(0,1fr) auto;align-items:center;gap:calc(var(--u)*1.4);padding:calc(var(--u)*.45) calc(var(--u)*1.3);border-radius:calc(var(--u)*.6);background:rgba(255,255,255,.035);border:calc(var(--u)*.07) solid rgba(255,90,104,.18);overflow:hidden}
+.lr .ltv-sched li.sc-row.s-live{border-color:#2BD47F;box-shadow:inset 0 0 0 calc(var(--u)*.08) rgba(43,212,127,.45);background:rgba(14,159,87,.12)}
+.lr .ltv-sched li.sc-row.s-done{opacity:.62}
+.lr .sc-when{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-width:0}
+.lr .sc-time{font-family:var(--f-display);font-size:min(calc(var(--u)*4.6),56cqh);font-weight:900;line-height:1;letter-spacing:.01em}
+.lr .sc-date{font-size:calc(var(--u)*1.15);color:var(--t-dim);margin-top:calc(var(--u)*.2)}
+.lr .sc-group{display:flex;flex-direction:column;align-items:flex-start;gap:calc(var(--u)*.35);min-width:0}
+.lr .sc-group{flex-direction:row;align-items:center;gap:calc(var(--u)*.7)}
+.lr .sc-group .ltv-status{font-size:min(calc(var(--u)*1.3),17cqh)}
+.lr .sc-group strong{font-family:var(--f-display);font-weight:900;font-size:min(calc(var(--u)*3.4),46cqh);line-height:1.05;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.lr .sc-classes{display:flex;align-items:stretch;gap:calc(var(--u)*1.6);height:100%;min-height:0;min-width:0;overflow:hidden}
+.lr .sc-cls{margin:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:calc(var(--u)*.25);min-height:0;flex:0 1 auto;min-width:0}
+.lr .logo.sc-logo{height:calc(100cqh - min(calc(var(--u)*1.4),20cqh)*1.15 - var(--u)*.3);max-height:calc(var(--u)*11);width:auto;aspect-ratio:1;min-height:0;object-fit:contain;flex:none;font-size:calc(var(--u)*1.6);filter:drop-shadow(0 calc(var(--u)*.2) calc(var(--u)*.4) rgba(0,0,0,.5))}
+.lr .logo-fb.sc-logo{display:grid;place-items:center;border-radius:50%;background:#2A1216;color:#fff}
+.lr .sc-cls figcaption{font-size:min(calc(var(--u)*1.4),20cqh);font-weight:700;white-space:nowrap;color:var(--t-soft);line-height:1.1}
+.lr .sc-empty{color:var(--t-dim);font-size:calc(var(--u)*1.4);align-self:center}
+.lr .sc-flags:empty{display:none}
+
+
 .lr .sc-flags{display:flex;gap:calc(var(--u)*.4)}
 .lr .ltv-status{font-weight:800;font-size:calc(var(--u)*1.35);padding:calc(var(--u)*.15) calc(var(--u)*.9);border-radius:calc(var(--u)*.3);flex:none;background:#000;border:calc(var(--u)*.06) solid rgba(255,255,255,.45)}
 .lr .ltv-status.live{background:#0E9F57;border-color:transparent;color:#fff}
@@ -650,7 +667,7 @@ html.lr-red .lr .kpi-link:active{box-shadow:inset 0 2px 4px rgba(0,0,0,.45)}
 .lr.lr-tv.lr-red .ltv-next-visual img{background:#070203}
 .lr.lr-tv.lr-red .ltv-next-team{background:rgba(40,10,15,.9)}
 .lr.lr-tv.lr-red .logo-fb.ltv-next-logo{background:#2A1216}
-.lr.lr-tv.lr-red .ltv-after li,.lr.lr-tv.lr-red .ltv-top li,.lr.lr-tv.lr-red .ltv-sched li{border-top-color:rgba(255,90,104,.16)}
+.lr.lr-tv.lr-red .ltv-after li,.lr.lr-tv.lr-red .ltv-top li{border-top-color:rgba(255,90,104,.16)}
 .lr.lr-tv.lr-red .tm,.lr.lr-tv.lr-red .ind{border-top-color:rgba(255,90,104,.14)}
 /* 관리 화면 · TV 공통: 남색으로 칠해 둔 부분(진행 중 카드, 기록 콘솔 띠, 코스 지도)을 블랙·레드로 */
 .lr-red .lr .kpi-live{background:linear-gradient(135deg,#7A0D1C,#2A070C 58%,#140407 100%);box-shadow:0 0 0 1px rgba(255,80,96,.35),0 14px 34px -18px rgba(255,30,55,.55)}
@@ -796,6 +813,8 @@ html.lr-red .lr .btn-venue{color:#FF8C96;border-color:rgba(255,110,125,.5);backg
 .lr .vt-rec{display:flex;gap:min(2cqi,calc(var(--u)*.4));padding:0 calc(var(--u)*.6) calc(var(--u)*.6);background:rgba(0,0,0,.25)}
 .lr .vt-act{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;gap:.5em;min-height:max(52px,calc(var(--u)*3.4));padding:.3em .5em;border-radius:calc(var(--u)*.55);border:0;cursor:pointer;font-family:var(--f-body);font-weight:800;font-size:min(7.4cqi,calc(var(--u)*1.5));line-height:1.15;color:#fff;background:linear-gradient(180deg,#3E58D8,#2539A8);box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 4px 0 #15206A,0 8px 18px -8px rgba(0,0,0,.8);transition:transform .08s,box-shadow .08s;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .lr .vt-act span{overflow:hidden;text-overflow:ellipsis;text-align:center}
+.lr .vt-act .vt-two{display:flex;flex-direction:column;align-items:center;line-height:1.05}
+.lr .vt-act .vt-two small{font-size:.68em;font-weight:700;opacity:.92;margin-top:.15em;white-space:nowrap}
 .lr .vt-act kbd{flex:none;font-family:var(--f-display);font-size:.85em;padding:.05em .4em;border-radius:.25em;background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.3)}
 .lr .vt-act:active:not(:disabled){transform:translateY(3px);box-shadow:inset 0 1px 0 rgba(255,255,255,.2),0 1px 0 rgba(0,0,0,.6)}
 .lr .vt-act.act-ready{background:linear-gradient(180deg,#22C26E,#0E8F4C);box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 4px 0 #075A2F,0 8px 18px -8px rgba(0,0,0,.8)}
@@ -1227,3 +1246,10 @@ html.lr-red .lr .tvl-sec input{background:rgba(0,0,0,.35);border-color:rgba(255,
 .lr .bc-cam .cam-ctl button[aria-pressed="true"]{background:#D92B3A;border-color:#fff}
 .lr .bc-cam .cam-ctl button i{display:inline-block;width:7px;height:7px;border-radius:50%;background:#55607A;margin-right:5px}
 .lr .bc-cam .cam-ctl button.live i{background:#3DDC84}
+
+/* 코스 지점 화면: 사격장 그림에 마우스를 올리면 손잡이가 보인다 */
+.lr .rh-hit{fill:transparent;stroke:none;cursor:move}
+.lr .rh.rh-hover{opacity:0;transition:opacity .15s}
+.lr .rh.rh-hover:hover,.lr .rh.rh-hover.on{opacity:1}
+@media (hover:none){.lr .rh.rh-hover{opacity:1}}
+.lr .pts-map.rh-dragging{cursor:grabbing}
